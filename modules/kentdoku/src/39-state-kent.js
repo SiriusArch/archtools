@@ -14,6 +14,7 @@
     lat: 41.0256, lon: 28.9741, name: '',
     size: 750, ratio: 1,   // hazır genişlik (m) ve yükseklik/genişlik oranı (sol panel seçimi)
     w: 0, h: 0,            // çerçevenin serbest ölçüsü (m); 0 → size/ratio'dan türetilir. Haritada köşeden boyutlandırınca yazılır
+    lock: true,            // oran kilidi: kilitliyken tutamaçlar çerçevenin oranını (kareyse kareyi) korur; açıkken serbest boyutlandırılır
     base: 'sokak',         // altlık: sokak · uydu
     style: 'arch', mode: 'plan',
     layers: { binalar: true, yollar: true, yaya: true, ray: true, su: true, yesil: true, topo: false, pafta: true },

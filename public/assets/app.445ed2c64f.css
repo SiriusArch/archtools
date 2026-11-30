@@ -309,6 +309,7 @@ transition: background-color .15s, color .15s, box-shadow .15s; }
 .kf-t:hover { box-shadow: var(--raise); }
 .kf-t.on { background: var(--ink); color: var(--glass-2); border-color: transparent; }
 .kf-t span { padding-right: 2px; }
+.kf-lock:not(.on) { color: var(--ink-2); }
 .kf-t:focus-visible, .km-b:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .km { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .km-fill { fill: rgba(23, 24, 27, .14); stroke: none; }

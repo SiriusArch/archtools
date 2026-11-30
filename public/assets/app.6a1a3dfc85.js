@@ -9738,6 +9738,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     lat: 41.0256, lon: 28.9741, name: '',
     size: 750, ratio: 1,   // hazır genişlik (m) ve yükseklik/genişlik oranı (sol panel seçimi)
     w: 0, h: 0,            // çerçevenin serbest ölçüsü (m); 0 → size/ratio'dan türetilir. Haritada köşeden boyutlandırınca yazılır
+    lock: true,            // oran kilidi: kilitliyken tutamaçlar çerçevenin oranını (kareyse kareyi) korur; açıkken serbest boyutlandırılır
     base: 'sokak',         // altlık: sokak · uydu
     style: 'arch', mode: 'plan',
     layers: { binalar: true, yollar: true, yaya: true, ray: true, su: true, yesil: true, topo: false, pafta: true },
@@ -16745,7 +16746,9 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
    88-ui-kent-frame.js — Kent Dokusu harita katmanı: dinamik çerçeve + cetvel
    --------------------------------------------------------------------------
    • Çerçeve: haritanın üstünde cam görünümlü dikdörtgen. İçinden sürükleyince taşınır,
-     köşe ve kenar tutamaçlarından boyutlandırılır (Shift: oranı korur, Alt: merkezden).
+     köşe ve kenar tutamaçlarından boyutlandırılır. Oran kilidi (varsayılan kilitli, ui.kent.lock) kilitliyken
+     tutamaçlar çerçevenin oranını korur (kare kare kalır); kilit açıkken serbestçe dikdörtgene çekilir.
+     Shift kilidi o sürükleme için tersine çevirir, Alt merkezden boyutlandırır.
      Ortasında ölçü (G × Y m) ve alan (m², ha) canlı okunur. Ok tuşları 10 m (Shift 50 m) kaydırır.
      Çerçeve harita merkezinden bağımsızdır; "Paftayı oluştur" çerçevenin merkezini ve ölçüsünü kullanır.
    • Cetvel: "Ölç" ile haritaya tıklayarak nokta eklenir; kenar uzunlukları, toplam uzunluk ve
@@ -16767,7 +16770,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 
   let api = null, M = null;          // motorun harita API'si ve Leaflet haritası
   let root = null, box = null, labA = null, labB = null, lab = null;
-  let tools = null, bRuler = null, bHere = null;
+  let tools = null, bRuler = null, bHere = null, bLock = null;
   let live = null;                   // sürükleme sırasında çerçeve { lat, lon, w, h }
   let drag = null;                   // { kind: 'move' | 'n'|'s'|'e'|'w'|'ne'|..., id, ... }
   let rafId = 0;
@@ -16790,6 +16793,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     ['pointerdown', 'mousedown', 'touchstart', 'click', 'dblclick', 'contextmenu'].forEach((t) => e.addEventListener(t, (ev) => ev.stopPropagation()));
   }
   const ICON = {
+    lock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 017 0v2.5"/></svg>',
+    unlock: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V8a3.5 3.5 0 016.6-1.6"/></svg>',
     here: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4"/><rect x="5.5" y="5.5" width="13" height="13" rx="2.5"/></svg>',
     ruler: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.8" y="8" width="18.4" height="8" rx="2" transform="rotate(-35 12 12)"/><path d="M7.4 13.3l1.3 1.8M10 11.4l2 2.8M12.7 9.6l1.3 1.8M15.3 7.7l2 2.8"/></svg>',
     undo: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4.5 11.5 9 16"/><path d="M5 11.5h9a5 5 0 010 10h-2"/></svg>',
@@ -16831,6 +16836,16 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     box.classList.toggle('kf-sm', w < 170 || h < 84);   // dar çerçevede ölçü çerçevenin altında
     box.classList.toggle('kf-xs', w < 64 || h < 64);    // çok küçükte kenar tutamaçları gizli
     box.classList.toggle('kf-live', !!drag);
+    const lock = get().lock !== false;
+    if (bLock.dataset.on !== String(lock)) {
+      bLock.dataset.on = String(lock);
+      bLock.innerHTML = (lock ? ICON.lock : ICON.unlock) + '<span>' + (lock ? 'Oran kilitli' : 'Oran serbest') + '</span>';
+      bLock.classList.toggle('on', lock);
+      bLock.setAttribute('aria-pressed', String(lock));
+      const t = lock ? 'Oran kilitli: köşe ve kenarlar çerçevenin oranını korur (kare kare kalır). Kilidi açmak için tıklayın' : 'Oran serbest: köşe ve kenarlardan dikdörtgene çekilebilir. Kilitlemek için tıklayın';
+      bLock.title = t; bLock.setAttribute('aria-label', t);
+      box.title = 'Sürükleyerek taşıyın · köşe ve kenarlardan boyutlandırın' + (lock ? ' (oran kilitli; Shift: serbest)' : ' (Shift: oranı koru)') + ' · Alt: merkezden';
+    }
     box.setAttribute('aria-label', 'Çizilecek alan: ' + labA.textContent + ', ' + labB.textContent + '. Sürükleyerek taşıyın, köşelerden boyutlandırın, ok tuşlarıyla kaydırın.');
     R.draw();
   }
@@ -16857,7 +16872,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       const ll = M.containerPointToLatLng([drag.c0.x + p.x - drag.p0.x, drag.c0.y + p.y - drag.p0.y]);
       live = { lat: ll.lat, lon: ll.lng, w: drag.f0.w, h: drag.f0.h };
     } else {
-      live = resize(drag, M.containerPointToLatLng([p.x, p.y]), e.shiftKey, e.altKey);
+      const lock = get().lock !== false;
+      live = resize(drag, M.containerPointToLatLng([p.x, p.y]), e.shiftKey ? !lock : lock, e.altKey);
     }
     schedule();
   }
@@ -16877,14 +16893,31 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       if (k.indexOf('s') >= 0) b.s = clamp(ll.lat, b.n - maxLat, b.n - minLat);
     }
     let f = fromBounds(b);
+    if (keepRatio && k.length === 1) {
+      // oran kilitli + kenar: diğer kenar aynı oranda büyür / küçülür, o eksende merkez sabit
+      const horiz = k === 'e' || k === 'w';
+      let sc = horiz ? f.w / f0.w : f.h / f0.h;
+      sc = Math.min(sc, kent.FRAME_MAX / Math.max(f0.w, f0.h));
+      sc = Math.max(sc, kent.FRAME_MIN / Math.min(f0.w, f0.h));
+      const w = f0.w * sc, h = f0.h * sc, dLon = w / kx, dLat = h / KY;
+      if (horiz) {
+        if (fromCenter) { b.w = f0.lon - dLon / 2; b.e = f0.lon + dLon / 2; } else if (k === 'e') b.e = b.w + dLon; else b.w = b.e - dLon;
+        b.s = f0.lat - dLat / 2; b.n = f0.lat + dLat / 2;
+      } else {
+        if (fromCenter) { b.s = f0.lat - dLat / 2; b.n = f0.lat + dLat / 2; } else if (k === 'n') b.n = b.s + dLat; else b.s = b.n - dLat;
+        b.w = f0.lon - dLon / 2; b.e = f0.lon + dLon / 2;
+      }
+      return fromBounds(b);
+    }
     if (keepRatio && k.length === 2) {
-      // Shift + köşe: başlangıç oranı korunur; büyük değişen kenar belirler, karşı köşe sabit kalır
-      const r = f0.h / f0.w, sw = f.w / f0.w, sh = f.h / f0.h, s = Math.max(sw, sh);
+      // oran kilitli + köşe: başlangıç oranı korunur (işaretçinin köşegen üzerindeki izdüşümü); karşı köşe sabit kalır
+      const r = f0.h / f0.w, sw = f.w / f0.w, sh = f.h / f0.h;
+      const s = (sw * f0.w * f0.w + sh * f0.h * f0.h) / (f0.w * f0.w + f0.h * f0.h);
       let w = f0.w * s, h = f0.h * s;
       const lim = kent.FRAME_MAX / Math.max(f0.w, f0.h); // uzun kenar en çok FRAME_MAX
       if (s > lim) { w = f0.w * lim; h = f0.h * lim; }
-      if (w < kent.FRAME_MIN) { w = kent.FRAME_MIN; h = w * r; }
-      if (h < kent.FRAME_MIN) { h = kent.FRAME_MIN; w = h / r; }
+      if (Math.min(w, h) < kent.FRAME_MIN) { const m = kent.FRAME_MIN / Math.min(f0.w, f0.h); w = f0.w * m; h = f0.h * m; }
+      void r;
       const dLon = w / kx, dLat = h / KY;
       if (fromCenter) { b.w = f0.lon - dLon / 2; b.e = f0.lon + dLon / 2; b.s = f0.lat - dLat / 2; b.n = f0.lat + dLat / 2; }
       else {
@@ -17101,7 +17134,6 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     box = el('div', 'kf-box', root);
     box.tabIndex = 0;
     box.setAttribute('role', 'group');
-    box.title = 'Sürükleyerek taşıyın · köşe ve kenarlardan boyutlandırın (Shift: oranı koru · Alt: merkezden)';
     el('i', 'kf-ring', box);
     lab = el('div', 'kf-lab', box);
     labA = el('b', '', lab); labB = el('span', '', lab);
@@ -17130,6 +17162,9 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     bHere.type = 'button'; bHere.innerHTML = ICON.here; bHere.title = 'Çerçeveyi haritanın ortasına getir';
     bHere.setAttribute('aria-label', 'Çerçeveyi haritanın ortasına getir');
     bHere.addEventListener('click', bringHere);
+    bLock = el('button', 'kf-t kf-lock', tools);
+    bLock.type = 'button';
+    bLock.addEventListener('click', () => ctl().kentSet({ lock: get().lock === false }));
     bRuler = el('button', 'kf-t', tools);
     bRuler.type = 'button'; bRuler.innerHTML = ICON.ruler + '<span>Ölç</span>'; bRuler.title = 'Cetvel: uzunluk ve alan ölç';
     bRuler.setAttribute('aria-label', 'Cetvel: uzunluk ve alan ölç'); bRuler.setAttribute('aria-pressed', 'false');

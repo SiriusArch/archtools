@@ -132,6 +132,7 @@
 .kf-t:hover { box-shadow: var(--raise); }
 .kf-t.on { background: var(--ink); color: var(--glass-2); border-color: transparent; }
 .kf-t span { padding-right: 2px; }
+.kf-lock:not(.on) { color: var(--ink-2); } /* kilit durumu simge ve yazıyla okunur; açıkken soluk */
 .kf-t:focus-visible, .km-b:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 /* cetvel çizimi */
