@@ -33,13 +33,29 @@
     ctl.kentEngine().then(function (m) {
       if (rt.mapEl !== el || rt.map) return;
       const k = get(), d = kent.dims(k);
-      rt.map = m.createMap(el, { lat: k.lat, lon: k.lon, w: d.w, h: d.h, base: k.base, onMove: function (lat, lon) { set({ lat: lat, lon: lon }); } });
+      // çerçeve harita merkezinden bağımsızdır (taşınır, köşeden boyutlandırılır): App.kentFrame katmanı; eski motorda geri dönüş
+      rt.map = m.createMap(el, { lat: k.lat, lon: k.lon, w: d.w, h: d.h, base: k.base, onMove: function (lat, lon) { if (!(App.kentFrame && App.kentFrame.active())) set({ lat: lat, lon: lon }); } });
+      if (App.kentFrame) App.kentFrame.attach(rt.map);
     }).catch(function () { ctl.toast('Harita motoru yüklenemedi. Bağlantınızı kontrol edin.', 'error'); });
   };
+  // sol panelden hazır genişlik / oran seçimi: serbest ölçü bu seçime döner
   ctl.kentArea = function (patch) {
+    const k = Object.assign({}, get(), patch);
+    const w = k.size, h = Math.round(k.size * k.ratio);
+    set(Object.assign({}, patch, { w: w, h: h }));
+    if (rt.map) rt.map.setFrame(w, h);
+    if (App.kentFrame) App.kentFrame.sync();
+  };
+  // haritadaki çerçeveden (taşıma / boyutlandırma bitince): merkez ve serbest ölçü
+  ctl.kentFrame = function (f) {
+    const k = get();
+    const patch = {
+      lat: f.lat, lon: f.lon,
+      w: Math.max(kent.FRAME_MIN, Math.min(kent.FRAME_MAX, Math.round(f.w))),
+      h: Math.max(kent.FRAME_MIN, Math.min(kent.FRAME_MAX, Math.round(f.h)))
+    };
+    if (patch.lat === k.lat && patch.lon === k.lon && patch.w === kent.dims(k).w && patch.h === kent.dims(k).h) return;
     set(patch);
-    const d = kent.dims(get());
-    if (rt.map) rt.map.setFrame(d.w, d.h);
   };
   ctl.kentBase = function (b) { set({ base: b }); if (rt.map) rt.map.setBase(b); };
 
@@ -62,7 +78,7 @@
   ctl.kentPick = function (r) {
     clearTimeout(searchT); searchSeq++;
     set({ name: r.name, q: r.name, results: null, searching: false, lat: r.lat, lon: r.lon, view: 'map' });
-    if (rt.map) { rt.map.setView(r.lat, r.lon, 16); setTimeout(function () { rt.map.invalidate(); }, 40); }
+    if (rt.map) { rt.map.setView(r.lat, r.lon, 16); setTimeout(function () { rt.map.invalidate(); if (App.kentFrame) App.kentFrame.sync(); }, 40); }
   };
 
   /* ---------------- çizim ---------------- */
@@ -86,7 +102,8 @@
   ctl.kentGenerate = function (at) {
     const k0 = get();
     if (k0.busy) return;
-    const c = at || (rt.map ? rt.map.center() : { lat: k0.lat, lon: k0.lon });
+    // alanın merkezi: dinamik çerçevede çerçevenin merkezi; eski motorda harita merkezi
+    const c = at || (rt.map && !(App.kentFrame && App.kentFrame.active()) ? rt.map.center() : { lat: k0.lat, lon: k0.lon });
     const d = kent.dims(k0);
     const seq = ++rt.seq;
     set({ busy: { title: 'Veri indiriliyor', msg: 'Hazırlanıyor…', frac: 0.02 }, lat: c.lat, lon: c.lon, results: null });

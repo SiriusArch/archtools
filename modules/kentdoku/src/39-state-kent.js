@@ -12,7 +12,8 @@
     tab: 'konum',          // sol panel sekmesi: konum · gorunum · aktar
     view: 'map',           // pafta görünümü: map · plan · model · ozet
     lat: 41.0256, lon: 28.9741, name: '',
-    size: 750, ratio: 1,   // alan genişliği (m) ve yükseklik/genişlik oranı
+    size: 750, ratio: 1,   // hazır genişlik (m) ve yükseklik/genişlik oranı (sol panel seçimi)
+    w: 0, h: 0,            // çerçevenin serbest ölçüsü (m); 0 → size/ratio'dan türetilir. Haritada köşeden boyutlandırınca yazılır
     base: 'sokak',         // altlık: sokak · uydu
     style: 'arch', mode: 'plan',
     layers: { binalar: true, yollar: true, yaya: true, ray: true, su: true, yesil: true, topo: false, pafta: true },
@@ -48,7 +49,11 @@
   App.kent = {
     K0: K0, SIZES: SIZES, RATIOS: RATIOS, SCALES: SCALES, PDF_MAX_MM: PDF_MAX_MM, LAYERS: LAYERS, MODES: MODES, EXPORTS: EXPORTS,
     of: function (state) { const k = state.ui.kent; return k ? k : K0; },
-    dims: function (k) { return { w: k.size, h: Math.round(k.size * k.ratio) }; },
+    dims: function (k) { return k.w > 0 && k.h > 0 ? { w: Math.round(k.w), h: Math.round(k.h) } : { w: k.size, h: Math.round(k.size * k.ratio) }; },
+    FRAME_MIN: 50, FRAME_MAX: 3000, // çerçeve kenarı sınırları (m)
+    // metre ↔ derece (veri motoruyla aynı yaklaşım: data.js loadArea)
+    KY: 110574,
+    kx: function (lat) { return 111320 * Math.cos(lat * Math.PI / 180); },
     // çalışma zamanı: motor, harita, veri, çıktı, 3B, kaydır/yakınlaştır
     rt: { eng: null, map: null, mapEl: null, modelEl: null, planEl: null, paperEl: null, data: null, metrics: null, site: null, svg: '', v3: null, dirty3d: true, seq: 0, pz: { k: 1, x: 0, y: 0, touched: false } }
   };

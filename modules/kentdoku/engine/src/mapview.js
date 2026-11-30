@@ -42,6 +42,9 @@ export function createMap(el, o) {
     setFrame: (a, b) => { w = a; h = b; upd(); },
     setBase,
     invalidate: () => map.invalidateSize(),
-    remove: () => map.remove()
+    remove: () => map.remove(),
+    // site katmanı (dinamik çerçeve, cetvel) için: Leaflet haritası ve eski sabit çerçeve katmanı
+    map,
+    frameLayer: frame
   };
 }

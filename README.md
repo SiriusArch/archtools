@@ -85,6 +85,8 @@ Ayrıntılar: `modules/bubble-diagram/README.md`, `modules/floor-study/README.md
 
 Haritadan seçilen alanın bina, yol, su ve yeşil verisinden vaziyet paftası (9 stil, 9 harita türü), alan özeti
 (iklim, rüzgar, güneş, arazi, hava kalitesi, deprem, yapılaşma oranları) ve 3B bağlam modeli üretir.
+Harita katmanı (`modules/kentdoku/src/88-ui-kent-frame.js`): çizilecek alan cam görünümlü bir çerçevedir; içinden sürükleyerek taşınır, köşe ve kenar tutamaçlarından boyutlandırılır (Shift oranı korur, Alt merkezden; kenar 50–3000 m), ortasında ölçü ve alan (m², ha) canlı okunur, ok tuşları 10 m (Shift 50 m) kaydırır. Çerçeve harita merkezinden bağımsızdır; "Paftayı oluştur" çerçevenin merkezini ve ölçüsünü kullanır. **Ölç** (cetvel): haritaya tıklayarak / dokunarak nokta eklenir, kenar uzunlukları, toplam uzunluk ve alan gösterilir; ilk noktaya tıklamak ya da Enter alanı kapatır, noktalar sürüklenir, Backspace son noktayı siler, Esc bitirir / kapatır. Motor (`engine/src/mapview.js`) bu katman için Leaflet haritasını (`map`) ve eski sabit çerçeveyi (`frameLayer`) dışa verir.
+
 Dışa aktarım: SVG, PDF (1:200 – 1:10000; sayfa en çok 5080 mm), PNG, DXF, OBJ, SketchUp (COLLADA .dae — .skp kapalı bir biçim olduğu için tarayıcıda yazılamaz; SketchUp'ta Dosya › İçe aktar ile açılır), STL, GeoJSON. Alan genişliği 100 m – 3000 m.
 
 - Arayüz: `modules/kentdoku/src/` (`39-state-kent.js`, `86-ui-kent.js`, `87-ctl-kent.js`, `styles.shared.css`).

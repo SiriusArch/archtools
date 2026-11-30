@@ -37,6 +37,7 @@
   /* ---------------- sol panel: Konum ---------------- */
   function konumTab(state, k) {
     const c = ctl(), d = kent.dims(k);
+    const free = d.w !== k.size || d.h !== Math.round(k.size * k.ratio); // köşeden boyutlandırılmış
     const res = k.results;
     return [
       ui.section('Konum', h('div', { class: 'sec-box' },
@@ -49,11 +50,13 @@
           h('button', { type: 'button', class: 'kent-res-b', onclick: () => c.kentPick(r) }, h('b', {}, r.name), h('span', {}, r.label))))) : null,
         note(k.lat.toFixed(5) + '° K, ' + k.lon.toFixed(5) + '° D', 'mono')), null, 'kloc'),
       ui.section('Alan', h('div', { class: 'sec-box' },
-        ui.fld2('Genişlik', h('select', { id: 'kent-size', class: 'inp', value: String(k.size), onchange: (e) => c.kentArea({ size: Number(e.target.value) }) },
+        // haritada köşeden boyutlandırılınca ölçü serbest olur: listede "Serbest" görünür, hazır seçime dönülebilir
+        ui.fld2('Genişlik', h('select', { id: 'kent-size', class: 'inp', value: free ? 'free' : String(k.size), onchange: (e) => { if (e.target.value !== 'free') c.kentArea({ size: Number(e.target.value) }); } },
+          free ? h('option', { key: 'free', value: 'free' }, 'Serbest · ' + nf(d.w) + ' × ' + nf(d.h) + ' m') : null,
           kent.SIZES.map((s) => h('option', { key: s, value: String(s) }, s + ' m')))),
-        ui.fld2('Oran', ui.segmented({ label: 'Pafta oranı', wide: true, value: k.ratio, options: kent.RATIOS, onchange: (v) => c.kentArea({ ratio: v }) })),
+        ui.fld2('Oran', ui.segmented({ label: 'Pafta oranı', wide: true, value: free ? null : k.ratio, options: kent.RATIOS, onchange: (v) => c.kentArea(free ? { size: Math.min(3000, Math.max(100, Math.round(d.w / 10) * 10)), ratio: v } : { ratio: v }) })),
         ui.fld2('Altlık', ui.segmented({ label: 'Harita altlığı', wide: true, value: k.base, options: [{ v: 'sokak', label: 'Sokak' }, { v: 'uydu', label: 'Uydu' }], onchange: (v) => c.kentBase(v) })),
-        note('Çizilecek alan: ' + d.w + ' × ' + d.h + ' m. Haritadaki çerçeve bu alanı gösterir.'),
+        note('Çizilecek alan: ' + nf(d.w) + ' × ' + nf(d.h) + ' m · ' + nf(d.w * d.h / 10000, 2) + ' ha. Haritada çerçeveyi sürükleyerek taşıyın, köşe ve kenarlarından boyutlandırın.'),
         ui.btn(k.has ? 'Paftayı yeniden oluştur' : 'Paftayı oluştur', { icon: 'target', cls: 'btn-primary btn-wide', onclick: () => c.kentGenerate(), disabled: !!k.busy })), d.w + '×' + d.h, 'karea'),
     ];
   }
@@ -179,7 +182,7 @@
       overlay);
 
     const m = has ? rt.data.meta : null;
-    const hint = view === 'map' ? 'Haritayı sürükleyin; çerçeve çizilecek alandır · “Paftayı oluştur” ile veriyi indirin'
+    const hint = view === 'map' ? 'Çerçeveyi sürükleyerek taşıyın, köşelerinden boyutlandırın · Ölç ile uzunluk ve alan ölçün · “Paftayı oluştur” ile veriyi indirin'
       : view === 'plan' ? 'Tekerlek ile yakınlaştırın, sürükleyerek kaydırın · harita türü ve stil sol panelde'
         : view === 'model' ? 'Sol tuş: döndür · sağ tuş: kaydır · tekerlek: yakınlaştır'
           : 'İklim, arazi ve yapılaşma özeti seçili alan için hesaplanır';
