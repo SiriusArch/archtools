@@ -145,6 +145,82 @@
   // görünür alanın tasarım metresi kutusu
   function viewBox(R) { const a = toD(0, 0, R), b = toD(R.width, R.height, R); return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }; }
   function geoOrigin() { return P().origin || (rt.data && rt.data.meta) || { lat: K().lat, lon: K().lon }; }
+
+  /* ---------------- arazi: eş yükselti eğrileri ----------------
+     Yükseklik karoları (motor: Terrain, Terrarium) görünen alan için indirilir; görünüm ızgarasında (≈14 px) örneklenir,
+     kare yürütme (marching squares) ile eğriler çıkarılır. Aralık görünen kot farkına göre 1/2/5/10/20/50/100 m;
+     her beşinci eğri kalın (ana eğri) ve kot etiketlidir. */
+  const TER = { ver: 0, want: '', busy: false, key: '', svg: '', iv: 0, lo: 0, hi: 0 };
+  const IVS = [1, 2, 5, 10, 20, 50, 100, 200];
+  function terEng() { return rt.eng && rt.eng.Terrain ? rt.eng.Terrain : null; }
+  kent.terrainAt = function (p) { // tasarım metresi → kot (m) ya da null
+    const T = terEng(), o = geoOrigin(); if (!T || !o) return null;
+    return T.sample(o.lat + p[1] / kent.KY, o.lon + p[0] / kent.kx(o.lat));
+  };
+  function terEnsure(vb) {
+    const T = terEng(), o = geoOrigin(); if (!T || !o) return;
+    const span = Math.max(vb.x1 - vb.x0, vb.y1 - vb.y0);
+    if (span > 40000) return;
+    const kx0 = kent.kx(o.lat), g = 0.25 * span;
+    const w = o.lon + (vb.x0 - g) / kx0, e = o.lon + (vb.x1 + g) / kx0, s = o.lat + (vb.y0 - g) / kent.KY, n = o.lat + (vb.y1 + g) / kent.KY;
+    const key = [w, s, e, n].map((v) => v.toFixed(4)).join(',');
+    if (TER.want === key) return;
+    TER.want = key;
+    if (TER.busy) return;
+    TER.busy = true;
+    T.ensure(w, s, e, n, span > 6000 ? 12 : 14).then(() => { TER.busy = false; TER.ver++; schedule(); }, () => { TER.busy = false; });
+  }
+  function contours(R, vb) {
+    const T = terEng(), o = geoOrigin(); if (!T || !o) return '';
+    const key = [R.width, R.height, rt.dz.k, rt.dz.x, rt.dz.y, o.lat, o.lon, TER.ver].join('|');
+    if (key === TER.key) return TER.svg;
+    const cs = 14, nx = Math.ceil(R.width / cs) + 1, ny = Math.ceil(R.height / cs) + 1, E = new Float32Array(nx * ny), kx0 = kent.kx(o.lat);
+    let lo = Infinity, hi = -Infinity, miss = 0;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const p = toD(i * cs, j * cs, R), e = T.sample(o.lat + p[1] / kent.KY, o.lon + p[0] / kx0);
+      if (e == null) { E[j * nx + i] = NaN; miss++; continue; }
+      E[j * nx + i] = e; if (e < lo) lo = e; if (e > hi) hi = e;
+    }
+    TER.key = key; TER.lo = lo; TER.hi = hi;
+    if (!isFinite(lo) || hi - lo < 0.5) { TER.svg = ''; TER.iv = 0; return ''; }
+    const m2px = rt.dz.k, range = hi - lo;
+    let iv = IVS.find((v) => range / v <= 30) || 500;
+    // ekranda eğriler en az ~6 px aralıklı olsun (dik yamaçta yoğunlaşmasın)
+    void m2px;
+    TER.iv = iv;
+    const minor = [], major = [], labels = [];
+    const lerp = (a, b, c) => (c - a) / (b - a);
+    for (let lv = Math.ceil(lo / iv) * iv; lv <= hi; lv += iv) {
+      const maj = Math.round(lv / iv) % 5 === 0, segs = [];
+      for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+        const a = E[j * nx + i], b = E[j * nx + i + 1], c = E[(j + 1) * nx + i + 1], d = E[(j + 1) * nx + i];
+        if (a !== a || b !== b || c !== c || d !== d) continue;
+        const idx = (a > lv ? 8 : 0) | (b > lv ? 4 : 0) | (c > lv ? 2 : 0) | (d > lv ? 1 : 0);
+        if (idx === 0 || idx === 15) continue;
+        const x = i * cs, y = j * cs;
+        const T0 = [x + cs * lerp(a, b, lv), y], R0 = [x + cs, y + cs * lerp(b, c, lv)], B0 = [x + cs * lerp(d, c, lv), y + cs], L0 = [x, y + cs * lerp(a, d, lv)];
+        const add = (p, q) => segs.push('M' + p[0].toFixed(1) + ' ' + p[1].toFixed(1) + 'L' + q[0].toFixed(1) + ' ' + q[1].toFixed(1));
+        switch (idx) {
+          case 1: case 14: add(L0, B0); break;
+          case 2: case 13: add(B0, R0); break;
+          case 3: case 12: add(L0, R0); break;
+          case 4: case 11: add(T0, R0); break;
+          case 6: case 9: add(T0, B0); break;
+          case 7: case 8: add(L0, T0); break;
+          case 5: add(L0, T0); add(B0, R0); break;
+          case 10: add(T0, R0); add(L0, B0); break;
+          default: break;
+        }
+        if (maj && labels.length < 40 && (i * 7 + j * 13 + lv) % 23 === 0 && (idx === 3 || idx === 12 || idx === 6 || idx === 9)) labels.push([idx === 3 || idx === 12 ? (L0[0] + R0[0]) / 2 : (T0[0] + B0[0]) / 2, idx === 3 || idx === 12 ? (L0[1] + R0[1]) / 2 : (T0[1] + B0[1]) / 2, lv]);
+      }
+      (maj ? major : minor).push(segs.join(''));
+    }
+    TER.svg = '<g class="kd-noev kd-cont">' + (minor.join('') ? '<path d="' + minor.join('') + '" class="kd-cnt"/>' : '') + (major.join('') ? '<path d="' + major.join('') + '" class="kd-cnt maj"/>' : '') +
+      labels.map((q) => '<text x="' + q[0].toFixed(1) + '" y="' + q[1].toFixed(1) + '" class="kd-cnt-l">' + Math.round(q[2]) + '</text>').join('') + '</g>';
+    void miss;
+    return TER.svg;
+  }
+  ctl.kentContourInfo = () => ({ iv: TER.iv, lo: TER.lo, hi: TER.hi });
   function tilesSync(R) {
     if (!tilesEl) return;
     const base = K().base3 || 'sokak';
@@ -324,6 +400,8 @@
       const fp = pl ? pl.map((q) => [(q[1] - go.lon) * kx0, (q[0] - go.lat) * kent.KY]) : (function () { const cx = (kk.lon - go.lon) * kx0, cy = (kk.lat - go.lat) * kent.KY; return G.rect(cx - dm.w / 2, cy - dm.h / 2, cx + dm.w / 2, cy + dm.h / 2); })();
       out.push('<path d="' + path(fp, R, true) + '" class="kd-frame"/>');
     }
+    // arazi eş yükselti eğrileri
+    if (k.contours) { terEnsure(viewBox(R)); out.push(contours(R, viewBox(R))); }
     vis.filter((o) => o.t === 'demo').forEach((o) => out.push('<path d="' + path(o.pts, R, true) + '" class="kd-demo' + (S(o) ? ' sel' : '') + '"/>'));
     // proje sınırı, zonlar, istatistik zonları
     vis.filter((o) => o.t === 'site').forEach((o) => out.push('<path d="' + path(o.pts, R, true) + '" class="kd-site' + (S(o) ? ' sel' : '') + '"/>'));
@@ -442,7 +520,8 @@
     if (k.coords && rt.ed.cursor) {
       const c = rt.ed.cursor, o = P().origin || (rt.data && rt.data.meta);
       const txt = o ? (o.lat + c[1] / kent.KY).toFixed(6) + ', ' + (o.lon + c[0] / kent.kx(o.lat)).toFixed(6) + ' · ' : '';
-      out.push('<text x="12" y="' + (R.height - 12) + '" class="kd-coord">' + txt + 'x ' + nf(c[0], 1) + ' · y ' + nf(c[1], 1) + ' m</text>');
+      const el = (k.contours || k.terrain) && kent.terrainAt ? kent.terrainAt(c) : null;
+      out.push('<text x="12" y="' + (R.height - 12) + '" class="kd-coord">' + txt + 'x ' + nf(c[0], 1) + ' · y ' + nf(c[1], 1) + ' m' + (el == null ? '' : ' · kot ' + nf(el, 1) + ' m') + '</text>');
     }
     layer.innerHTML = out.join('');
     rt.dsnEl.dataset.tool = k.dtool;

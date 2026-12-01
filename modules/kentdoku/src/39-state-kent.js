@@ -33,6 +33,7 @@
     colorBy: 'func',       // binaları renklendir: func · floors · height · typ · lvl · none
     labels: true, plans: true, snap: true, snapPx: 10, coords: false, keys: false,
     noise: true,           // yol gürültü bantları
+    terrain: true, exag: 1, contours: true, // arazi: 3B kotlu zemin, düşey abartma, 2B eş yükselti eğrileri
     cmp: [], cmpBase: null, diff: false, // senaryo karşılaştırma
     sim: { kind: 'shadow', season: 'ilkbahar', m: 3, d: 20, h: 12, h0: 8, h1: 18, step: 0.5, tz: null, run: 0 },
     genMsg: null,          // son üretimin raporu

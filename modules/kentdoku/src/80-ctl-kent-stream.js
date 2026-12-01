@@ -44,6 +44,7 @@
       landuse: d.landuse.map((g) => Object.assign({}, g, { mp: MP(g.mp) })),
       stops: d.stops.map((s) => Object.assign({}, s, { p: P(s.p) })),
       source: d.meta.source,
+      box: [cx - CH / 2, cy - CH / 2, cx + CH / 2, cy + CH / 2], // arazi verisi bu kutu için indirilir
     };
   }
   // birleşik veri: hücreler sırayla eklenir (bina kimliğine göre yineleme atılır)

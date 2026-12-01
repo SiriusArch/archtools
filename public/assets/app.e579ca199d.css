@@ -420,6 +420,9 @@ box-shadow: var(--raise); backdrop-filter: blur(16px) saturate(1.4); -webkit-bac
 .kd-dv.first { fill: #2F62D9; }
 .kd-dim { font: 700 11.5px var(--f-body); fill: #2F62D9; text-anchor: middle; paint-order: stroke; stroke: #FFFFFF; stroke-width: 3.5px; pointer-events: none; }
 .kd-snap rect, .kd-snap path { fill: none; stroke: #E76F51; stroke-width: 2; }
+.kd-cnt { fill: none; stroke: #8A5A2B; stroke-width: 0.7; opacity: 0.55; }
+.kd-cnt.maj { stroke-width: 1.3; opacity: 0.75; }
+.kd-cnt-l { font: 600 9.5px var(--f-body); fill: #6E4520; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: rgba(255,255,255,0.85); stroke-width: 2.5px; }
 .kd-coord { font: 600 11.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--bg-2); stroke-width: 3px; }
 .kd-ui { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .kd-ui > * { pointer-events: auto; }

@@ -34,7 +34,17 @@
     if (!v || !v.setGeo) return;
     const k = K(), d = rt.data, o = d ? d.meta : (KD.of(st().project).origin || { lat: k.lat, lon: k.lon });
     const gk = o.lat + ',' + o.lon + ',' + (k.base3 || 'sokak');
-    if (v.__geo !== gk) { v.__geo = gk; v.setGeo({ lat: o.lat, lon: o.lon, base: k.base3 || 'sokak' }); }
+    if (rt.geo3Key !== gk) { rt.geo3Key = gk; v.setGeo({ lat: o.lat, lon: o.lon, base: k.base3 || 'sokak' }); }
+    // arazi: açılınca / kapanınca / başlangıç ya da abartma değişince sahne kotlarla yeniden kurulur
+    const tk = (k.terrain ? 'on' + (k.exag || 1) : 'off') + '|' + gk;
+    if (v.setTerrain && rt.ter3Key !== tk) {
+      rt.ter3Key = tk;
+      const mt = d && !d.meta.stream ? d.meta : null, box = mt ? [-mt.w / 2 - 50, -mt.h / 2 - 50, mt.w / 2 + 50, mt.h / 2 + 50] : null;
+      v.setTerrain({ on: !!k.terrain, exag: k.exag || 1 }, function () {
+        const go = function () { rt.dirty3d = true; rt.dsn3dKey = null; if (K().view === 'model') ctl.kentEnsure3d(); };
+        if (box && k.terrain && v.ensureTerrain) v.ensureTerrain(box[0], box[1], box[2], box[3]).then(go, go); else go();
+      });
+    }
     // sınırsız kip: yüklenen parçalar sahneye eklenir, atılanlar çıkarılır
     if (d && d.meta.stream && v.addChunk) {
       const have = new Set(v.chunkKeys()), want = kent.streamChunks(), sk = kent.dsnSkip ? kent.dsnSkip() : null;
@@ -56,7 +66,7 @@
     const c = toD([vi.x, vi.y]), r = Math.min(1500, vi.r * 0.8);
     ctl.kentStreamWant(c[0] - r, c[1] - r, c[0] + r, c[1] + r);
   }
-  ctl.kent3dBase = function () { const v = V(); if (v) { v.__geo = null; kent.dsn3dSync(v); } };
+  ctl.kent3dBase = function () { const v = V(); if (v) { rt.geo3Key = null; kent.dsn3dSync(v); } };
   ctl.kent3dFit = function () {
     const v = V(); if (!v) return;
     const sel = K().sel, list = objs().filter((o) => !o.hide && o.pts && o.pts.length && (!sel.length || sel.indexOf(o.id) >= 0));

@@ -8,6 +8,7 @@ export { STYLES } from './styles.js';
 export * as X from './export.js';
 export * as Site from './site.js';
 export { createMap } from './mapview.js';
+export * as Terrain from './terrain.js';
 
 /** three.js ve 3B görünüm ayrı bir parçadır; yalnızca 3B sekmesi ya da OBJ/GLB/STL istenince yüklenir. */
 export const load3d = () => import('./view3d.js');
