@@ -1,5 +1,5 @@
 window.App = window.App || {};
-window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.NIIPOO7W.js"}};
+window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.OA3UCMVW.js"}};
 /* ==========================================================================
    00-core.js — ortak yardımcılar, mini sanal-DOM (h/patch), store
    Tüm modüller window.App altında toplanır; mantık katmanları (lib/*) arayüzden
@@ -6952,8 +6952,26 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   /* zeminde doğrudan güneş saati.
      grid: { x0, y0, cell, nx, ny, mask?: Uint8Array (1 → hesapla) }, prisms, times: [{ alt, az }], step (saat)
      Dönen: Float32Array (her hücre için saat). Her zaman adımında gölge parçaları kovalara (bucket) dağıtılır. */
+  /* arazinin kendi ufku (zemin ızgarası için): kaba ızgarada (en çok ≈ 2500 nokta) 36 yönde, 1,5 km'ye dek artan
+     adımlarla zemin örneklenir. Dönen: { at(i, j, azDeg) → ufuk açısı (radyan) } */
+  function terrainHorizonGrid(grid, gz) {
+    const N = grid.nx * grid.ny, f = Math.max(1, Math.ceil(Math.sqrt(N / 2500))), cx = Math.ceil(grid.nx / f), cy = Math.ceil(grid.ny / f), nd = 36;
+    const H = new Float32Array(cx * cy * nd);
+    for (let J = 0; J < cy; J++) for (let I = 0; I < cx; I++) {
+      const x = grid.x0 + (Math.min(grid.nx - 1, I * f + (f >> 1)) + 0.5) * grid.cell, y = grid.y0 + (Math.min(grid.ny - 1, J * f + (f >> 1)) + 0.5) * grid.cell;
+      const z = gz([x, y]) + 1.5;
+      for (let k = 0; k < nd; k++) {
+        const a = k * 2 * Math.PI / nd, dx = Math.sin(a), dy = Math.cos(a);
+        let best = 0;
+        for (let d = 15; d <= 1500; d *= 1.3) { const ang = Math.atan2(gz([x + dx * d, y + dy * d]) - z, d); if (ang > best) best = ang; }
+        H[(J * cx + I) * nd + k] = best;
+      }
+    }
+    return { at: function (i, j, az) { const o = (Math.min(cy - 1, Math.floor(j / f)) * cx + Math.min(cx - 1, Math.floor(i / f))) * nd, t = ((az % 360) + 360) % 360 / 360 * nd, k0 = Math.floor(t) % nd, k1 = (k0 + 1) % nd, u = t - Math.floor(t); return H[o + k0] * (1 - u) + H[o + k1] * u; } };
+  }
   function sunHoursGrid(grid, prisms, times, step, gz) {
     const N = grid.nx * grid.ny, out = new Float32Array(N), cell = grid.cell;
+    const TH = gz ? terrainHorizonGrid(grid, gz) : null;
     const B = Math.max(8, cell * 8); // kova ölçüsü (m)
     for (const s of times) {
       if (s.alt <= 0.5) continue;
@@ -6973,6 +6991,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         const idx = j * grid.nx + i;
         if (grid.mask && !grid.mask[idx]) continue;
         const x = grid.x0 + (i + 0.5) * cell, y = grid.y0 + (j + 0.5) * cell;
+        if (TH && s.alt * D2R <= TH.at(i, j, s.az)) continue; // tepenin gölgesinde
         const list = buckets.get(Math.floor((x - grid.x0) / B) * 100003 + Math.floor((y - grid.y0) / B));
         let lit = true;
         if (list) for (const k of list) { const pc = pieces[k], b = pc.b; if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; if (inPoly(x, y, pc.p)) { lit = false; break; } }
@@ -17984,6 +18003,23 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     pump();
   };
   kent.streamBusy = () => S.active > 0 || S.queue.length > 0;
+  /* hesap öncesi: kutudaki (tasarım metresi) bütün hücreler yüklenene dek bekle. Görünüm bu arada kuyruğu değiştirirse
+     kutu yeniden istenir. Sınırlı alanda ya da kutu 3 km'den büyükse hemen döner. Dönen: { ok, missing } */
+  ctl.kentStreamEnsure = function (x0, y0, x1, y1, maxMs) {
+    if (kent.isBounded()) return Promise.resolve({ ok: true, missing: 0 });
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, h = Math.min(MAX_SPAN, Math.max(x1 - x0, y1 - y0)) / 2;
+    const b = [cx - h, cy - h, cx + h, cy + h], t0 = Date.now(), lim = maxMs || 45000;
+    const inBox = () => Array.from(S.cells.values()).filter((c) => c.cx + CH / 2 >= b[0] && c.cx - CH / 2 <= b[2] && c.cy + CH / 2 >= b[1] && c.cy - CH / 2 <= b[3]);
+    return new Promise(function (res) {
+      (function tick() {
+        const L = inBox(), pend = L.filter((c) => c.st === 'wait' || c.st === 'load');
+        if (L.length && !pend.length) return res({ ok: true, missing: 0 });
+        if (Date.now() - t0 > lim) return res({ ok: false, missing: pend.length });
+        if (!L.length || pend.some((c) => c.st === 'wait' && S.queue.indexOf(c) < 0)) ctl.kentStreamWant(b[0], b[1], b[2], b[3]);
+        setTimeout(tick, 250);
+      })();
+    });
+  };
 
   /* sınırlı / sınırsız alan */
   ctl.kentBounded = function (on) {
@@ -19205,7 +19241,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
           ui.btn('Simülasyonu çalıştır', { icon: 'target', cls: 'btn-primary', onclick: () => c.kentSimRun(), disabled: !!k.busy }),
           res ? ui.btn('Temizle', { onclick: () => c.kentSimClear() }) : null) : null,
         res && res.kind === 'hours' ? kv([['Gün boyu olası', nf(res.hours, 1) + ' sa'], ['Zemin ortalaması', nf(res.avg, 1) + ' sa'], ['En az 2 saat güneş alan zemin', '%' + nf(res.share2 * 100)], ['Cephe ortalaması', nf(res.facAvg, 1) + ' sa · ' + nf(res.fac.length) + ' nokta']]) : null,
-        res && res.terrain ? note('Arazi kotları hesaba katıldı: binalar kendi zemin kotunda; gölge eğime göre uzar ya da kısalır, tepeler cephe ufkunu kapatır.') : null,
+        res && res.ctxNote ? note(res.ctxNote, 'warn') : null,
+        res && res.terrain ? note('Arazi kotları hesaba katıldı: binalar kendi zemin kotunda; gölge eğime göre uzar ya da kısalır, tepeler hem zemini hem cepheleri gölgeler.') : null,
         res && res.kind === 'vsc' ? kv([['Cephe ortalaması', '%' + nf(res.avg, 1)], ['En düşük', '%' + nf(res.min, 1)], ['%27 ve üstü', '%' + nf(res.share27 * 100) + ' nokta'], ['Örnek nokta', nf(res.fac.length)]]) : null,
         s.kind !== 'shadow' ? note('Hesap düz zemin varsayar; binalar prizma (çatı eğimi ufka eklenmez). Mevcut bina yükseklikleri uydu kestirimidir.') : null), null, 'kd-sun'),
       ui.section('Yol gürültüsü', h('div', { class: 'sec-box' },
@@ -21878,7 +21915,11 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     if (kind === 'vsc' && !blds.length) { ctl.toast('VSC için önce bina çizin ya da üretin.', 'error'); return; }
     setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: K().terrain ? 'Arazi kotları alınıyor…' : 'Hesaplanıyor…', frac: 0.4 } });
     const pts0 = vis.filter((x) => x.pts && x.t !== 'ref').flatMap((x) => x.pts);
-    (pts0.length ? terEnsureBox(G.bbox(pts0)) : Promise.resolve()).then(function () { return new Promise(function (r) { setTimeout(r, 40); }); }).then(function () {
+    // mevcut doku: inceleme alanı + 250 m (gölge ve ufuk erimi) yüklenmeden hesap başlamaz; sonuç her çalıştırmada aynı
+    let ctxNote = null;
+    const b0 = pts0.length ? G.bbox(pts0) : null;
+    const ctxReady = b0 && ctl.kentStreamEnsure && !kent.isBounded() ? (setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: 'Çevredeki binalar yükleniyor…', frac: 0.2 } }), ctl.kentStreamEnsure(b0.x0 - 250, b0.y0 - 250, b0.x1 + 250, b0.y1 + 250)).then(function (r) { if (!r.ok) ctxNote = r.missing + ' bağlam hücresi zamanında yüklenemedi; çevre binaları eksik olabilir.'; }) : Promise.resolve();
+    ctxReady.then(function () { if (K().terrain) setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: 'Arazi kotları alınıyor…', frac: 0.4 } }); return b0 ? terEnsureBox(b0) : null; }).then(function () { setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: 'Hesaplanıyor…', frac: 0.6 } }); return new Promise(function (r) { setTimeout(r, 40); }); }).then(function () {
       try {
         const o = originLL(), tz = simTz(), date = simDate();
         const pr = prisms(true), gz = simGround(pr);
@@ -21928,7 +21969,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
           res.min = fac.length ? Math.min.apply(null, fac.map((f) => f.v)) : 0;
           res.share27 = fac.length ? fac.filter((f) => f.v >= 27).length / fac.length : 0;
         }
-        res.terrain = !!gz;
+        res.terrain = !!gz; res.ctxNote = ctxNote;
         rt.simRes = res;
         setK({ busy: null, sim: Object.assign({}, K().sim, { run: K().sim.run + 1 }) });
         rt.dsn3dKey = null; if (rt.v3 && rt.v3.ready && rt.v3.ready()) kent.dsn3d(rt.v3);

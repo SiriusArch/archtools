@@ -533,6 +533,7 @@ const t2lon = (x, z) => x / 2 ** z * 360 - 180;
 const t2lat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 2 ** z))) * 180 / Math.PI;
 /** zemin altlığı: o = { lat, lon } (bağlam koordinatlarının başlangıcı), base: sokak · uydu · yok */
 export function setGeo(o) { geo = o; tilesNow(); }
+const SHADOW_MAT = new THREE.ShadowMaterial({ opacity: 0.32, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 function tilesNow() { clearTimeout(tileT); tileT = setTimeout(updateTiles, 60); }
 function clearTiles() { tileMeshes.forEach((m) => { if (tileGroup) tileGroup.remove(m); m.geometry.dispose(); if (m.material.map) m.material.map.dispose(); m.material.dispose(); }); tileMeshes.clear(); }
 function viewChanged() { tilesNow(); if (viewCb) viewCb(); }
@@ -577,6 +578,8 @@ function updateTilesNow() {
     if (ter.on) { const pa = pg.attributes.position, cx0 = (ax + bx) / 2, cy0 = (ay + by) / 2; for (let i = 0; i < pa.count; i++) pa.setZ(i, tz(cx0 + pa.getX(i), cy0 + pa.getY(i))); pa.needsUpdate = true; pg.computeVertexNormals(); }
     const m = new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: !!ter.on, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
     m.rotateX(-Math.PI / 2); m.position.set((ax + bx) / 2, -0.4, -(ay + by) / 2); m.renderOrder = -1; m.userData.z = z; m.userData.ter = ter.ver;
+    // arazide gölge karoya düşer: aynı ağ üzerinde yalnızca gölgeyi çizen saydam katman (karo rengi değişmez)
+    if (ter.on) { const sh = new THREE.Mesh(pg, SHADOW_MAT); sh.receiveShadow = true; sh.renderOrder = 0; sh.userData.shadowOf = true; m.add(sh); }
     if (geo.base === 'yok') { m.material.color.set(0xdcdcd8); m.material.opacity = 1; tileMeshes.set(key, m); tileGroup.add(m); continue; }
     texLoader.load(ESRI3 + svc + '/MapServer/tile/' + z + '/' + y + '/' + x, (tex) => { tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; m.material.map = tex; m.material.opacity = 1; m.material.needsUpdate = true; render(); });
     tileMeshes.set(key, m); tileGroup.add(m);
@@ -720,4 +723,10 @@ export function setSim(res, shift, colorOf) {
   }
   model.add(simGroup);
   render();
+}
+/** test ve hata ayıklama: sahne özeti */
+export function sceneInfo() {
+  let shadowLayers = 0;
+  if (tileGroup) tileGroup.children.forEach(m => m.children.forEach(c => { if (c.userData.shadowOf) shadowLayers++; }));
+  return { tiles: tileMeshes.size, shadowLayers: shadowLayers, terrain: ter.on && ter.z0 != null, sun: sunAA, shadowMap: !!(renderer && renderer.shadowMap.enabled), sunCast: !!(sun && sun.castShadow), sunI: sun ? sun.intensity : 0 };
 }

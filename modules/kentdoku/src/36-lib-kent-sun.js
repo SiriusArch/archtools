@@ -106,8 +106,26 @@
   /* zeminde doğrudan güneş saati.
      grid: { x0, y0, cell, nx, ny, mask?: Uint8Array (1 → hesapla) }, prisms, times: [{ alt, az }], step (saat)
      Dönen: Float32Array (her hücre için saat). Her zaman adımında gölge parçaları kovalara (bucket) dağıtılır. */
+  /* arazinin kendi ufku (zemin ızgarası için): kaba ızgarada (en çok ≈ 2500 nokta) 36 yönde, 1,5 km'ye dek artan
+     adımlarla zemin örneklenir. Dönen: { at(i, j, azDeg) → ufuk açısı (radyan) } */
+  function terrainHorizonGrid(grid, gz) {
+    const N = grid.nx * grid.ny, f = Math.max(1, Math.ceil(Math.sqrt(N / 2500))), cx = Math.ceil(grid.nx / f), cy = Math.ceil(grid.ny / f), nd = 36;
+    const H = new Float32Array(cx * cy * nd);
+    for (let J = 0; J < cy; J++) for (let I = 0; I < cx; I++) {
+      const x = grid.x0 + (Math.min(grid.nx - 1, I * f + (f >> 1)) + 0.5) * grid.cell, y = grid.y0 + (Math.min(grid.ny - 1, J * f + (f >> 1)) + 0.5) * grid.cell;
+      const z = gz([x, y]) + 1.5;
+      for (let k = 0; k < nd; k++) {
+        const a = k * 2 * Math.PI / nd, dx = Math.sin(a), dy = Math.cos(a);
+        let best = 0;
+        for (let d = 15; d <= 1500; d *= 1.3) { const ang = Math.atan2(gz([x + dx * d, y + dy * d]) - z, d); if (ang > best) best = ang; }
+        H[(J * cx + I) * nd + k] = best;
+      }
+    }
+    return { at: function (i, j, az) { const o = (Math.min(cy - 1, Math.floor(j / f)) * cx + Math.min(cx - 1, Math.floor(i / f))) * nd, t = ((az % 360) + 360) % 360 / 360 * nd, k0 = Math.floor(t) % nd, k1 = (k0 + 1) % nd, u = t - Math.floor(t); return H[o + k0] * (1 - u) + H[o + k1] * u; } };
+  }
   function sunHoursGrid(grid, prisms, times, step, gz) {
     const N = grid.nx * grid.ny, out = new Float32Array(N), cell = grid.cell;
+    const TH = gz ? terrainHorizonGrid(grid, gz) : null;
     const B = Math.max(8, cell * 8); // kova ölçüsü (m)
     for (const s of times) {
       if (s.alt <= 0.5) continue;
@@ -127,6 +145,7 @@
         const idx = j * grid.nx + i;
         if (grid.mask && !grid.mask[idx]) continue;
         const x = grid.x0 + (i + 0.5) * cell, y = grid.y0 + (j + 0.5) * cell;
+        if (TH && s.alt * D2R <= TH.at(i, j, s.az)) continue; // tepenin gölgesinde
         const list = buckets.get(Math.floor((x - grid.x0) / B) * 100003 + Math.floor((y - grid.y0) / B));
         let lit = true;
         if (list) for (const k of list) { const pc = pieces[k], b = pc.b; if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue; if (inPoly(x, y, pc.p)) { lit = false; break; } }

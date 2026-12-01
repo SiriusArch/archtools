@@ -1405,7 +1405,11 @@
     if (kind === 'vsc' && !blds.length) { ctl.toast('VSC için önce bina çizin ya da üretin.', 'error'); return; }
     setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: K().terrain ? 'Arazi kotları alınıyor…' : 'Hesaplanıyor…', frac: 0.4 } });
     const pts0 = vis.filter((x) => x.pts && x.t !== 'ref').flatMap((x) => x.pts);
-    (pts0.length ? terEnsureBox(G.bbox(pts0)) : Promise.resolve()).then(function () { return new Promise(function (r) { setTimeout(r, 40); }); }).then(function () {
+    // mevcut doku: inceleme alanı + 250 m (gölge ve ufuk erimi) yüklenmeden hesap başlamaz; sonuç her çalıştırmada aynı
+    let ctxNote = null;
+    const b0 = pts0.length ? G.bbox(pts0) : null;
+    const ctxReady = b0 && ctl.kentStreamEnsure && !kent.isBounded() ? (setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: 'Çevredeki binalar yükleniyor…', frac: 0.2 } }), ctl.kentStreamEnsure(b0.x0 - 250, b0.y0 - 250, b0.x1 + 250, b0.y1 + 250)).then(function (r) { if (!r.ok) ctxNote = r.missing + ' bağlam hücresi zamanında yüklenemedi; çevre binaları eksik olabilir.'; }) : Promise.resolve();
+    ctxReady.then(function () { if (K().terrain) setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: 'Arazi kotları alınıyor…', frac: 0.4 } }); return b0 ? terEnsureBox(b0) : null; }).then(function () { setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: 'Hesaplanıyor…', frac: 0.6 } }); return new Promise(function (r) { setTimeout(r, 40); }); }).then(function () {
       try {
         const o = originLL(), tz = simTz(), date = simDate();
         const pr = prisms(true), gz = simGround(pr);
@@ -1455,7 +1459,7 @@
           res.min = fac.length ? Math.min.apply(null, fac.map((f) => f.v)) : 0;
           res.share27 = fac.length ? fac.filter((f) => f.v >= 27).length / fac.length : 0;
         }
-        res.terrain = !!gz;
+        res.terrain = !!gz; res.ctxNote = ctxNote;
         rt.simRes = res;
         setK({ busy: null, sim: Object.assign({}, K().sim, { run: K().sim.run + 1 }) });
         rt.dsn3dKey = null; if (rt.v3 && rt.v3.ready && rt.v3.ready()) kent.dsn3d(rt.v3);

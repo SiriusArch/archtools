@@ -123,3 +123,12 @@ test('güneş: arazide gölge yokuş aşağı uzar', () => {
   assert.ok(near(flat, 30, 0.5), 'düzde 20 m');
   assert.ok(down > flat + 5, 'yokuş aşağı daha uzun: ' + down);
 });
+
+test('güneş: tepenin arkasındaki zemin akşam güneşi almaz', () => {
+  const grid = { x0: 0, y0: 0, cell: 10, nx: 4, ny: 1 };
+  const hill = (q) => (q[0] < -100 && q[0] > -400 ? 200 : 0); // batıda 200 m'lik sırt
+  const evening = [{ alt: 10, az: 270 }], noon = [{ alt: 60, az: 180 }];
+  assert.equal(S.sunHoursGrid(grid, [], evening, 1, hill)[0], 0, 'batı güneşi sırtın arkasında');
+  assert.equal(S.sunHoursGrid(grid, [], noon, 1, hill)[0], 1, 'öğlen güneş alır');
+  assert.equal(S.sunHoursGrid(grid, [], evening, 1, null)[0], 1, 'arazisiz hep güneş');
+});

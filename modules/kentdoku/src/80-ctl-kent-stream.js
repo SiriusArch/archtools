@@ -122,6 +122,23 @@
     pump();
   };
   kent.streamBusy = () => S.active > 0 || S.queue.length > 0;
+  /* hesap öncesi: kutudaki (tasarım metresi) bütün hücreler yüklenene dek bekle. Görünüm bu arada kuyruğu değiştirirse
+     kutu yeniden istenir. Sınırlı alanda ya da kutu 3 km'den büyükse hemen döner. Dönen: { ok, missing } */
+  ctl.kentStreamEnsure = function (x0, y0, x1, y1, maxMs) {
+    if (kent.isBounded()) return Promise.resolve({ ok: true, missing: 0 });
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, h = Math.min(MAX_SPAN, Math.max(x1 - x0, y1 - y0)) / 2;
+    const b = [cx - h, cy - h, cx + h, cy + h], t0 = Date.now(), lim = maxMs || 45000;
+    const inBox = () => Array.from(S.cells.values()).filter((c) => c.cx + CH / 2 >= b[0] && c.cx - CH / 2 <= b[2] && c.cy + CH / 2 >= b[1] && c.cy - CH / 2 <= b[3]);
+    return new Promise(function (res) {
+      (function tick() {
+        const L = inBox(), pend = L.filter((c) => c.st === 'wait' || c.st === 'load');
+        if (L.length && !pend.length) return res({ ok: true, missing: 0 });
+        if (Date.now() - t0 > lim) return res({ ok: false, missing: pend.length });
+        if (!L.length || pend.some((c) => c.st === 'wait' && S.queue.indexOf(c) < 0)) ctl.kentStreamWant(b[0], b[1], b[2], b[3]);
+        setTimeout(tick, 250);
+      })();
+    });
+  };
 
   /* sınırlı / sınırsız alan */
   ctl.kentBounded = function (on) {
