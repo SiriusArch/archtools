@@ -444,6 +444,8 @@ box-shadow: var(--raise); backdrop-filter: blur(16px) saturate(1.4); -webkit-bac
 .kd-scbox { fill: none; stroke: #2F62D9; stroke-width: 1; stroke-dasharray: 4 4; opacity: .7; pointer-events: none; }
 .kd-sc { fill: #FFFFFF; stroke: #2F62D9; stroke-width: 1.6; pointer-events: none; }
 .kent-dsn[data-h="sc"] { cursor: nwse-resize; }
+.kd-guide { fill: none; stroke: #D6336C; stroke-width: 1; stroke-dasharray: 5 4; pointer-events: none; }
+.kd-edge { font-size: 10.5px; fill: var(--ink-2); }
 .kd-coord { font: 600 11.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--bg-2); stroke-width: 3px; }
 .kd-ui { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .kd-ui > * { pointer-events: auto; }

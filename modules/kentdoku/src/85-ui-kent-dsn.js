@@ -92,7 +92,7 @@
   }
   KU.shapes = function (state) {
     const k = kent.of(state), c = ctl();
-    if (k.dtool !== 'bld' || k.view !== 'tasarim') return null;
+    if (k.dtool !== 'bld' || (k.view !== 'tasarim' && k.view !== 'model')) return null;
     return h('div', { class: 'kd-shapes', role: 'toolbar', 'aria-label': 'Bina biçimi' },
       D.SHAPES.map((s) => h('button', { key: s.id, type: 'button', class: 'kd-shp' + ((k.bshape || 'serbest') === s.id ? ' on' : ''), title: s.label + (s.fn ? ' · tıkla: ' + s.w + ' × ' + s.h + ' m, sürükle: kutuya sığdır (Shift oranı korur)' : ' · köşeleri tek tek çiz'), 'aria-pressed': String((k.bshape || 'serbest') === s.id), onclick: () => c.kentSet({ bshape: s.id }) }, shapeIcon(s.id), h('span', {}, s.label))));
   };

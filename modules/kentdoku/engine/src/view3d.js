@@ -410,8 +410,28 @@ function roofGeo(o, base) {
 function mat(color, o = {}) {
   return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }, o));
 }
+/* canlı sürükleme: p.live (sürüklenen kimlikler) verilince sabit nesneler bir kez kurulur (p.staticKey değişmedikçe),
+   her karede yalnızca sürüklenen nesneler yeniden kurulur. Sürükleme bitince tam kurulum. */
+let liveStatic = null, liveGroup = null;
 export function buildDesign(p) {
   if (!model) return;
+  if (liveGroup && liveGroup.parent !== model) liveGroup = null;
+  if (dsnGroup && dsnGroup.parent !== model) { dsnGroup = null; liveStatic = null; }
+  if (p && p.live && p.live.length) {
+    const live = new Set(p.live), stObjs = p.objs.filter(o => !live.has(o.id)), lvObjs = p.objs.filter(o => live.has(o.id));
+    if (!liveStatic || liveStatic.key !== p.staticKey || !dsnGroup) {
+      if (liveGroup) { disposeGroup(liveGroup); liveGroup = null; }
+      buildDesignNow(Object.assign({}, p, { objs: stObjs }));
+      liveStatic = { key: p.staticKey };
+    }
+    const st = dsnGroup;
+    dsnGroup = liveGroup; buildDesignNow(Object.assign({}, p, { objs: lvObjs })); liveGroup = dsnGroup; if (liveGroup) liveGroup.name = 'Tasarim_Canli';
+    dsnGroup = st;
+    render();
+    return;
+  }
+  if (liveGroup) { disposeGroup(liveGroup); liveGroup = null; }
+  liveStatic = null;
   if (ter.on && p && p.objs && p.objs.length) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     p.objs.forEach(o => (o.pts || []).forEach(q => { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }));
@@ -616,7 +636,7 @@ export function pickDesign(cx, cy) {
   if (!dsnGroup) return null;
   setRay(cx, cy);
   ray.params.Line.threshold = Math.max(1, viewInfo().d / 300);
-  const hit = ray.intersectObjects(dsnGroup.children, false).find(h => h.object.userData.id);
+  const hit = ray.intersectObjects(dsnGroup.children.concat(liveGroup ? liveGroup.children : []), false).sort((a, b) => a.distance - b.distance).find(h => h.object.userData.id);
   return hit ? { id: hit.object.userData.id, point: [hit.point.x, -hit.point.z, hit.point.y] } : null;
 }
 let handleGroup = null, draftObj = null;

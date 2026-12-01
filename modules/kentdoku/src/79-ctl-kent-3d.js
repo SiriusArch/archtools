@@ -148,6 +148,13 @@
     const p = toD(g);
     if (T) {
       stop(e);
+      // hazır bina biçimi: tıkla → varsayılan ölçü, sürükle → kutuya sığdır (Shift oranı korur)
+      if (k.dtool === 'bld' && k.bshape && k.bshape !== 'serbest' && !rt.ed.draft) {
+        v.setControlsEnabled(false);
+        ed = { kind: 'shape', a: snap3(p, e, v), sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false };
+        try { rt.modelEl.setPointerCapture(e.pointerId); } catch (err) { /* yok */ }
+        return;
+      }
       if (T.kind === 'point') { kent.dsnApi.add(kent.dsnApi.make(k.dtool, [snap3(p, e, v)])); return; }
       const q = snap3(p, e, v), dr = rt.ed.draft;
       if (!dr) rt.ed.draft = { t: k.dtool, pts: [q] };
@@ -209,6 +216,14 @@
     ed.moved = true;
     const g = v.groundAt(e.clientX, e.clientY); if (!g) return;
     const p = toD(g), live = {};
+    if (ed.kind === 'shape') {
+      const a = ed.a; let w = Math.abs(p[0] - a[0]), hh = Math.abs(p[1] - a[1]);
+      if (e.shiftKey) { const m = Math.max(w, hh); w = m; hh = m; }
+      const c = [a[0] + Math.sign(p[0] - a[0] || 1) * w / 2, a[1] + Math.sign(p[1] - a[1] || 1) * hh / 2];
+      ed.sh = D.shapeAt(K().bshape, c, Math.max(3, w), Math.max(3, hh), 0);
+      if (ed.sh) { v.setDraft(ed.sh.pts.map(toC), true); showLabel(nf(Math.max(3, w), 1) + ' × ' + nf(Math.max(3, hh), 1) + ' m', toC(c).concat([2])); }
+      return;
+    }
     if (ed.kind === 'move') {
       const dx = p[0] - ed.p0[0], dy = p[1] - ed.p0[1];
       ed.o0.forEach((o) => { live[o.id] = kent.dsnHandles.applyHandle(o, { kind: 'move' }, [0, 0], [dx, dy]); });
@@ -239,6 +254,12 @@
     const E = ed; ed = null;
     v.setControlsEnabled(true);
     try { rt.modelEl.releasePointerCapture(e.pointerId); } catch (err) { /* yok */ }
+    if (E.kind === 'shape') {
+      stop(e); v.setDraft(null); showLabel(null);
+      const sh = E.moved && E.sh ? E.sh : D.shapeAt(K().bshape, E.a, 0, 0, 0);
+      if (sh && G.area(sh.pts) > 4) { const o = kent.dsnApi.make('bld', sh.pts); if (sh.holes) o.holes = sh.holes; o.shape = K().bshape; kent.dsnApi.add(o); }
+      return;
+    }
     if (E.kind === 'click') {
       if (Math.hypot(e.clientX - E.sx, e.clientY - E.sy) > 4) return; // kamera döndürüldü
       const ci = kent.dsnApi.hitCtx(E.p);

@@ -1,5 +1,5 @@
 window.App = window.App || {};
-window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.OA3UCMVW.js"}};
+window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.F4PO6Q6G.js"}};
 /* ==========================================================================
    00-core.js — ortak yardımcılar, mini sanal-DOM (h/patch), store
    Tüm modüller window.App altında toplanır; mantık katmanları (lib/*) arayüzden
@@ -17765,6 +17765,13 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const p = toD(g);
     if (T) {
       stop(e);
+      // hazır bina biçimi: tıkla → varsayılan ölçü, sürükle → kutuya sığdır (Shift oranı korur)
+      if (k.dtool === 'bld' && k.bshape && k.bshape !== 'serbest' && !rt.ed.draft) {
+        v.setControlsEnabled(false);
+        ed = { kind: 'shape', a: snap3(p, e, v), sx: e.clientX, sy: e.clientY, id: e.pointerId, moved: false };
+        try { rt.modelEl.setPointerCapture(e.pointerId); } catch (err) { /* yok */ }
+        return;
+      }
       if (T.kind === 'point') { kent.dsnApi.add(kent.dsnApi.make(k.dtool, [snap3(p, e, v)])); return; }
       const q = snap3(p, e, v), dr = rt.ed.draft;
       if (!dr) rt.ed.draft = { t: k.dtool, pts: [q] };
@@ -17826,6 +17833,14 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     ed.moved = true;
     const g = v.groundAt(e.clientX, e.clientY); if (!g) return;
     const p = toD(g), live = {};
+    if (ed.kind === 'shape') {
+      const a = ed.a; let w = Math.abs(p[0] - a[0]), hh = Math.abs(p[1] - a[1]);
+      if (e.shiftKey) { const m = Math.max(w, hh); w = m; hh = m; }
+      const c = [a[0] + Math.sign(p[0] - a[0] || 1) * w / 2, a[1] + Math.sign(p[1] - a[1] || 1) * hh / 2];
+      ed.sh = D.shapeAt(K().bshape, c, Math.max(3, w), Math.max(3, hh), 0);
+      if (ed.sh) { v.setDraft(ed.sh.pts.map(toC), true); showLabel(nf(Math.max(3, w), 1) + ' × ' + nf(Math.max(3, hh), 1) + ' m', toC(c).concat([2])); }
+      return;
+    }
     if (ed.kind === 'move') {
       const dx = p[0] - ed.p0[0], dy = p[1] - ed.p0[1];
       ed.o0.forEach((o) => { live[o.id] = kent.dsnHandles.applyHandle(o, { kind: 'move' }, [0, 0], [dx, dy]); });
@@ -17856,6 +17871,12 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const E = ed; ed = null;
     v.setControlsEnabled(true);
     try { rt.modelEl.releasePointerCapture(e.pointerId); } catch (err) { /* yok */ }
+    if (E.kind === 'shape') {
+      stop(e); v.setDraft(null); showLabel(null);
+      const sh = E.moved && E.sh ? E.sh : D.shapeAt(K().bshape, E.a, 0, 0, 0);
+      if (sh && G.area(sh.pts) > 4) { const o = kent.dsnApi.make('bld', sh.pts); if (sh.holes) o.holes = sh.holes; o.shape = K().bshape; kent.dsnApi.add(o); }
+      return;
+    }
     if (E.kind === 'click') {
       if (Math.hypot(e.clientX - E.sx, e.clientY - E.sy) > 4) return; // kamera döndürüldü
       const ci = kent.dsnApi.hitCtx(E.p);
@@ -18774,7 +18795,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   }
   KU.shapes = function (state) {
     const k = kent.of(state), c = ctl();
-    if (k.dtool !== 'bld' || k.view !== 'tasarim') return null;
+    if (k.dtool !== 'bld' || (k.view !== 'tasarim' && k.view !== 'model')) return null;
     return h('div', { class: 'kd-shapes', role: 'toolbar', 'aria-label': 'Bina biçimi' },
       D.SHAPES.map((s) => h('button', { key: s.id, type: 'button', class: 'kd-shp' + ((k.bshape || 'serbest') === s.id ? ' on' : ''), title: s.label + (s.fn ? ' · tıkla: ' + s.w + ' × ' + s.h + ' m, sürükle: kutuya sığdır (Shift oranı korur)' : ' · köşeleri tek tek çiz'), 'aria-pressed': String((k.bshape || 'serbest') === s.id), onclick: () => c.kentSet({ bshape: s.id }) }, shapeIcon(s.id), h('span', {}, s.label))));
   };
@@ -21116,6 +21137,17 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         else if (hd.kind === 'w') out.push('<g class="kd-wh" transform="translate(' + X + ' ' + Y + ')"><circle r="6"/></g>');
         else if (hd.kind === 'sp') out.push('<g class="kd-sph" transform="translate(' + X + ' ' + Y + ')"><circle r="7"/><path d="M-3 0H3"/></g>');
       });
+      // seçili nesnenin kenar uzunlukları (ekranda yeterince uzun kenarlarda, kenarın iç yanında: ölçek kutusuna binmez)
+      const fbE = o && o.pts && o.pts.length > 1 ? G.frame(o.pts).bb : null;
+      if (o && o.pts && o.t !== 'ref' && o.t !== 'tree' && fbE && (fbE.x1 - fbE.x0) * z.k >= 90 && (!isPoly(o) || (fbE.y1 - fbE.y0) * z.k >= 90)) {
+        const cl = isPoly(o), ne = cl ? o.pts.length : o.pts.length - 1, ccw = !cl || G.sarea(o.pts) > 0;
+        for (let i = 0; i < ne; i++) {
+          const a = o.pts[i], b2 = o.pts[(i + 1) % o.pts.length], L = Math.hypot(b2[0] - a[0], b2[1] - a[1]);
+          if (L * z.k < 56) continue;
+          const nn = G.outNormal(a, b2), sg = ccw ? -1 : 1, off2 = 17 / z.k, q = toS([(a[0] + b2[0]) / 2 + nn[0] * off2 * sg, (a[1] + b2[1]) / 2 + nn[1] * off2 * sg], R);
+          out.push('<text x="' + q[0].toFixed(1) + '" y="' + (q[1] + 4).toFixed(1) + '" class="kd-dim kd-edge">' + nf(L, 1) + '</text>');
+        }
+      }
       if (rt.ed.hint) { const hp = toS(rt.ed.hint.p, R); out.push('<text x="' + hp[0].toFixed(1) + '" y="' + (hp[1] - 14).toFixed(1) + '" class="kd-dim">' + esc(rt.ed.hint.t) + '</text>'); }
     }
     // kutu seçimi
@@ -21149,6 +21181,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         out.push('<text x="' + c[0].toFixed(1) + '" y="' + c[1].toFixed(1) + '" class="kd-dim">' + nf(G.area(pts)) + ' m²</text>');
       }
     }
+    // hizalama kılavuzları
+    if (rt.ed.guides && rt.ed.drag) rt.ed.guides.forEach((g) => out.push('<path d="' + path(g, R, false) + '" class="kd-guide"/>'));
     // yapışma işareti
     const sn = rt.ed.snap;
     if (sn) { const q = toS(sn.q, R); out.push('<g class="kd-snap" transform="translate(' + q[0].toFixed(1) + ' ' + q[1].toFixed(1) + ')">' + (sn.kind === 'v' ? '<rect x="-6" y="-6" width="12" height="12"/>' : sn.kind === 'm' ? '<path d="M0 -7L7 0L0 7L-7 0Z"/>' : '<path d="M-6 -6L6 6M6 -6L-6 6"/>') + '</g>'); }
@@ -21363,6 +21397,26 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     return q;
   }
 
+  /* hizalama: taşınan nesnelerin ortak kutusunun x0 / xc / x1 ve y0 / yc / y1 değerleri, diğer (görünür, tasarım)
+     nesnelerin kutularındakilere tolerans içindeyse eşitlenir; her eksende en yakın tek hiza. Dönen çizgiler kılavuzdur. */
+  function alignGuides(dg, dx, dy, tol) {
+    const pts = dg.o0.filter((o) => o.pts).flatMap((o) => o.pts);
+    if (!pts.length) return { dx: 0, dy: 0, lines: null };
+    const b = G.bbox(pts), X = [b.x0 + dx, (b.x0 + b.x1) / 2 + dx, b.x1 + dx], Y = [b.y0 + dy, (b.y0 + b.y1) / 2 + dy, b.y1 + dy];
+    let bx = null, by = null;
+    objs().forEach((o) => {
+      if (o.hide || !o.pts || o.pts.length < 2 || o.t === 'ref' || dg.ids.indexOf(o.id) >= 0) return;
+      const c = G.bbox(o.pts), cx = [c.x0, (c.x0 + c.x1) / 2, c.x1], cy = [c.y0, (c.y0 + c.y1) / 2, c.y1];
+      X.forEach((x) => cx.forEach((t) => { const d = t - x; if (Math.abs(d) <= tol && (!bx || Math.abs(d) < Math.abs(bx.d))) bx = { d: d, at: t, c: c }; }));
+      Y.forEach((y) => cy.forEach((t) => { const d = t - y; if (Math.abs(d) <= tol && (!by || Math.abs(d) < Math.abs(by.d))) by = { d: d, at: t, c: c }; }));
+    });
+    const lines = [];
+    const ny0 = b.y0 + dy + (by ? by.d : 0), ny1 = b.y1 + dy + (by ? by.d : 0), nx0 = b.x0 + dx + (bx ? bx.d : 0), nx1 = b.x1 + dx + (bx ? bx.d : 0);
+    if (bx) lines.push([[bx.at, Math.min(ny0, bx.c.y0) - 4], [bx.at, Math.max(ny1, bx.c.y1) + 4]]);
+    if (by) lines.push([[Math.min(nx0, by.c.x0) - 4, by.at], [Math.max(nx1, by.c.x1) + 4, by.at]]);
+    return { dx: bx ? bx.d : 0, dy: by ? by.d : 0, lines: lines.length ? lines : null };
+  }
+
   /* ---------------- işaretçi ---------------- */
   function ev(e) { const r = vpRect(); return { s: [e.clientX - r.left, e.clientY - r.top], R: r }; }
   function selSet(ids) { setK({ sel: ids }); }
@@ -21487,7 +21541,13 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         const cands = snapCands(dg.ids);
         const mg = mv.length && mv.reduce((n, m) => n + m.pts.length, 0) <= 400 ? D.magnet(mv, cands, K().snapPx / rt.dz.k * (rt.ed.weld ? 3 : 1)) : null;
         if (mg) { dx += mg.dx; dy += mg.dy; rt.ed.snap = { q: mg.q, kind: mg.kind === 'v' ? 'v' : 'e' }; }
+        // temas yoksa hizalama kılavuzları: taşınanların kutusunun kenar ve ortası, diğer tasarım nesnelerininkine hizalanır
+        else {
+          const al = alignGuides(dg, dx, dy, K().snapPx / rt.dz.k);
+          dx += al.dx; dy += al.dy; rt.ed.guides = al.lines;
+        }
       }
+      if (!K().snap || e.altKey || e.shiftKey || rt.ed.snap) rt.ed.guides = null;
       rt.ed.live = {};
       dg.o0.forEach((o) => { const n = Object.assign({}, o, { pts: G.move(o.pts, dx, dy) }); if (o.holes) n.holes = o.holes.map((hh) => G.move(hh, dx, dy)); rt.ed.live[o.id] = n; });
     } else if (dg.kind === 'h') {
@@ -21537,7 +21597,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       return;
     }
     const live = rt.ed.live;
-    rt.ed.live = null; rt.ed.snap = null;
+    rt.ed.live = null; rt.ed.snap = null; rt.ed.guides = null;
     if (!dg.moved || !live) { schedule(); return; }
     // tek eylemle kaydet
     const ids = Object.keys(live);
@@ -22199,8 +22259,26 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   };
   // tasarım nesnelerini (bağlam koordinatına kaydırarak) 3B'ye ver
   // force: sürükleme sırasında canlı (rt.ed.live) nesnelerle her karede yeniden kur
+  const arrIds = new WeakMap(); let arrN = 0;
+  const arrId = (a) => { if (!arrIds.has(a)) arrIds.set(a, ++arrN); return arrIds.get(a); };
   kent.dsn3d = function (v, force) {
     if (!v || !v.buildDesign) return;
+    // canlı sürükleme: yalnızca sürüklenen nesneler her karede yeniden kurulur
+    if (force && rt.ed.live && Object.keys(rt.ed.live).length) {
+      const of0 = rt.data ? off() : [0, 0], k0 = K(), ids = Object.keys(rt.ed.live), sim0 = rt.simRes;
+      const mv0 = (pts) => pts.map((q) => [q[0] + of0[0], q[1] + of0[1]]);
+      v.buildDesign({
+        live: ids, staticKey: ids.join(',') + '|' + arrId(objs()) + '|' + k0.colorBy + '|' + k0.sel.join(',') + '|' + (sim0 ? sim0.kind + k0.sim.run : ''),
+        sel: k0.view === 'model' ? k0.sel : [],
+        objs: liveObjs().filter((o) => !o.hide && o.t !== 'ref').map((o) => Object.assign({}, o, { pts: mv0(o.pts), holes: o.holes ? o.holes.map(mv0) : undefined })),
+        colorOf: (o) => (sim0 && sim0.kind === 'vsc' && sim0.bld && sim0.bld[o.id] != null ? vscCol(sim0.bld[o.id]) : bldColor(o, k0.colorBy)),
+        heightOf: D.heightOf,
+        parkSpots: (o) => { const L = parkL(o); return L ? L.spots : []; },
+        treePts: (o) => D.treeLine(o.pts, o.spacing),
+      });
+      rt.dsn3dKey = null; // bırakınca tam kurulum
+      return;
+    }
     const of = rt.data ? off() : [0, 0], k = K(), list = liveObjs().filter((o) => !o.hide && o.t !== 'ref');
     const key = JSON.stringify([of, k.colorBy, list.length, k.sel]) + scen().id + ':' + (st().project.kent ? JSON.stringify(scen().objs).length : 0) + (rt.simRes && rt.simRes.kind === 'vsc' ? ':v' + k.sim.run : '');
     if (force || rt.dsn3dKey !== key) {
