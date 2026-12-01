@@ -33,12 +33,18 @@
   KD.of = function (project) { return project.kent || DEF || (DEF = defaults()); };
 
   /* ---------------- reducer eklentisi ---------------- */
-  function withK(state, k) { return S.withHistory(state, Object.assign({}, state.project, { kent: k })); }
+  // live: kaydırıcı sürüklenirken ara durumlar geçmişe yazılmaz (sürükleme başında tek SNAPSHOT alınır)
+  let LIVE = false;
+  function withK(state, k) {
+    const P = Object.assign({}, state.project, { kent: k });
+    return LIVE ? Object.assign({}, state, { project: P }) : S.withHistory(state, P);
+  }
   function mapCur(k, fn) { return Object.assign({}, k, { scen: k.scen.map((s) => (s.id === k.cur ? Object.assign({}, s, { objs: fn(s.objs) }) : s)) }); }
 
   S.hooks.push(function (next, a) {
     if (a.type !== 'KD') return;
     const P = next.project, k = KD.of(P);
+    LIVE = !!a.live;
     switch (a.op) {
       case 'origin': return withK(next, Object.assign({}, k, { origin: a.origin }));
       case 'set': return withK(next, mapCur(k, () => a.objs)); // açık senaryonun nesneleri (tamamı)

@@ -61,6 +61,7 @@
     let t;
     if (T) t = T.label + ': ' + T.hint + (T.kind === 'poly' ? ' Köşeleri tıklayın, çift tıklayın ya da Enter ile kapatın; boşlukta sürükleyince dikdörtgen.' : T.kind === 'line' ? ' Çift tıklama ya da Enter bitirir.' : '') + ' Esc vazgeçer.';
     else if (k.dtool === 'pan') t = 'Sürükleyerek kaydırın, tekerlekle yakınlaştırın.';
+    else if (k.view === 'model') t = '3B: nesneye tıklayıp sürükleyerek taşıyın · koni tutamacıyla katı artırıp azaltın · köşe, kenar ve halka tutamaçlarıyla biçimlendirip döndürün · boşlukta sol tuş döndürür, sağ tuş kaydırır';
     else t = 'Nesneye tıklayın (Shift ekler), sürükleyerek taşıyın, köşelerden düzenleyin · boşlukta sürükleyince kutu seçimi · mevcut binaya tıklayıp tasarıma alabilir ya da yıkabilirsiniz · ? kısayollar';
     return h('div', { class: 'kd-hint' }, t);
   };
@@ -106,10 +107,14 @@
   /* ---------------- ortak sayı girişi ---------------- */
   function num(label, value, o) {
     const id = 'kd-' + (o.id || label.replace(/[^a-z0-9]/gi, '').toLowerCase());
-    return ui.fld2(label, h('div', { class: 'kd-num' },
+    return ui.fld2(label, h('div', { class: 'kd-numw' }, h('div', { class: 'kd-num' },
       h('input', { id: id, class: 'inp mono', type: 'number', inputmode: 'decimal', min: o.min, max: o.max, step: o.step || 1, value: value == null ? '' : String(Math.round(value * 100) / 100), disabled: !!o.disabled,
         onchange: (e) => { let v = parseFloat(String(e.target.value).replace(',', '.')); if (!isFinite(v)) return; if (o.min != null) v = Math.max(o.min, v); if (o.max != null) v = Math.min(o.max, v); o.set(v); } }),
-      o.unit ? h('span', { class: 'kd-unit' }, o.unit) : null), o.hint);
+      o.unit ? h('span', { class: 'kd-unit' }, o.unit) : null),
+      // canlı kaydırıcı: sürükledikçe model güncellenir, bırakınca tek geri-al adımı (ctl.kentLive)
+      o.min != null && o.max != null && o.slider !== false && !o.disabled ? h('input', { class: 'kd-rng', type: 'range', min: o.min, max: o.max, step: o.step || 1, value: value == null ? o.min : value, keep: true, 'aria-label': label,
+        oninput: (e) => { const v = parseFloat(e.target.value); if (isFinite(v)) ctl().kentLive(() => o.set(v)); },
+        onchange: () => ctl().kentLive(null, 'end') }) : null), o.hint);
   }
   function sel(label, value, options, set, hint) {
     return ui.fld2(label, h('select', { class: 'inp', value: value, onchange: (e) => set(e.target.value) }, options.map((x) => h('option', { key: x[0], value: x[0] }, x[1]))), hint);
@@ -193,7 +198,8 @@
     const dm = D.barDims(o.pts);
     return [
       ui.section('Kütle', h('div', { class: 'sec-box' },
-        ui.fld2('Kat', ui.stepper({ label: 'Kat adedi', value: o.floors, min: 1, max: 80, onchange: (v) => set({ floors: v }) })),
+        ui.fld2('Kat', h('div', { class: 'kd-numw' }, ui.stepper({ label: 'Kat adedi', value: o.floors, min: 1, max: 80, onchange: (v) => set({ floors: v }) }),
+          h('input', { class: 'kd-rng', type: 'range', min: 1, max: 60, step: 1, value: o.floors, keep: true, 'aria-label': 'Kat adedi', oninput: (e) => c.kentLive(() => set({ floors: Number(e.target.value) })), onchange: () => c.kentLive(null, 'end') }))),
         num('Zemin kat yüksekliği', o.gh, { min: 2.6, max: 8, step: 0.1, unit: 'm', set: (v) => set({ gh: v }) }),
         num('Normal kat yüksekliği', o.fh, { min: 2.6, max: 6, step: 0.1, unit: 'm', set: (v) => set({ fh: v }) }),
         ui.fld2('Çatı', ui.segmented({ label: 'Çatı', wide: true, value: o.roof || 'flat', options: [{ v: 'flat', label: 'Düz' }, { v: 'gable', label: 'Beşik' }, { v: 'mono', label: 'Tek eğim' }], onchange: (v) => set({ roof: v }) })),
@@ -229,7 +235,7 @@
         ui.toggle({ label: 'Gürültü kaynağı', on: !!nz.on, onclick: () => setN({ on: !nz.on }) }),
         nz.on ? [
           num('Hız sınırı', nz.speed, { id: 'nsp', min: 20, max: 130, step: 10, unit: 'km/sa', set: (v) => setN({ speed: v }) }),
-          num('Günlük trafik (YOGT)', nz.aadt, { id: 'nq', min: 100, max: 150000, step: 100, unit: 'araç', set: (v) => setN({ aadt: v }), hint: 'Yıllık ortalama günlük trafik' }),
+          num('Günlük trafik (YOGT)', nz.aadt, { id: 'nq', min: 100, max: 60000, step: 100, unit: 'araç', set: (v) => setN({ aadt: v }), hint: 'Yıllık ortalama günlük trafik' }),
           num('Ağır taşıt', nz.heavy, { id: 'nhv', min: 0, max: 60, unit: '%', set: (v) => setN({ heavy: v }) }),
           num('Sert zemin', nz.hard, { id: 'nhd', min: 0, max: 100, step: 5, unit: '%', set: (v) => setN({ hard: v }), hint: 'Yol çevresinde beton, asfalt ve su oranı' }),
           num('Hedef eşik', nz.dba, { id: 'ndb', min: 40, max: 75, step: 1, unit: 'dBA', set: (v) => setN({ dba: v }) }),
@@ -406,7 +412,7 @@
         num('Hedef emsal', tg.far, { id: 'tfar', min: 0.1, max: 12, step: 0.1, set: (v) => c.kentTargets({ far: v }) }),
         num('En çok TAKS', tg.scr, { id: 'tscr', min: 0.05, max: 1, step: 0.01, set: (v) => c.kentTargets({ scr: v }) }),
         num('Ortalama kat', tg.floors, { id: 'tfl', min: 1, max: 60, step: 0.5, set: (v) => c.kentTargets({ floors: v }) }),
-        num('Daire sayısı', tg.units, { id: 'tun', min: 0, max: 100000, step: 1, set: (v) => c.kentTargets({ units: Math.round(v) }), hint: '0: denetlenmez' }),
+        num('Daire sayısı', tg.units, { id: 'tun', min: 0, max: 100000, step: 1, slider: false, set: (v) => c.kentTargets({ units: Math.round(v) }), hint: '0: denetlenmez' }),
         num('Otopark / daire', tg.parkRatio, { id: 'tpr', min: 0, max: 4, step: 0.05, set: (v) => c.kentTargets({ parkRatio: v }) }),
         num('En az yeşil oranı', tg.green, { id: 'tgr', min: 0, max: 1, step: 0.01, set: (v) => c.kentTargets({ green: v }) }),
         num('Verim (net / brüt)', tg.eff, { id: 'tef', min: 0.5, max: 0.95, step: 0.01, set: (v) => c.kentTargets({ eff: v }), hint: 'Tip planı olmayan binalarda net alan kestirimi' })), null, 'kd-tg2'),

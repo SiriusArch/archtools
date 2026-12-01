@@ -1,5 +1,5 @@
 window.App = window.App || {};
-window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.SUFF7SZN.js"}};
+window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.HJW2CJEH.js"}};
 /* ==========================================================================
    00-core.js — ortak yardımcılar, mini sanal-DOM (h/patch), store
    Tüm modüller window.App altında toplanır; mantık katmanları (lib/*) arayüzden
@@ -10813,12 +10813,18 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   KD.of = function (project) { return project.kent || DEF || (DEF = defaults()); };
 
   /* ---------------- reducer eklentisi ---------------- */
-  function withK(state, k) { return S.withHistory(state, Object.assign({}, state.project, { kent: k })); }
+  // live: kaydırıcı sürüklenirken ara durumlar geçmişe yazılmaz (sürükleme başında tek SNAPSHOT alınır)
+  let LIVE = false;
+  function withK(state, k) {
+    const P = Object.assign({}, state.project, { kent: k });
+    return LIVE ? Object.assign({}, state, { project: P }) : S.withHistory(state, P);
+  }
   function mapCur(k, fn) { return Object.assign({}, k, { scen: k.scen.map((s) => (s.id === k.cur ? Object.assign({}, s, { objs: fn(s.objs) }) : s)) }); }
 
   S.hooks.push(function (next, a) {
     if (a.type !== 'KD') return;
     const P = next.project, k = KD.of(P);
+    LIVE = !!a.live;
     switch (a.op) {
       case 'origin': return withK(next, Object.assign({}, k, { origin: a.origin }));
       case 'set': return withK(next, mapCur(k, () => a.objs)); // açık senaryonun nesneleri (tamamı)
@@ -10936,7 +10942,9 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 
   const K0 = {
     tab: 'konum',          // sol panel sekmesi: konum · gorunum · aktar
-    view: 'map',           // pafta görünümü: map · plan · model · ozet
+    view: 'tasarim',       // görünüm: map · plan · tasarim · model · ozet (açılışta sınırsız tasarım)
+    bounded: false,        // alan sınırlandırıldı mı: false → sınırsız altlık, mevcut doku gezdikçe yüklenir (80-ctl-kent-stream.js)
+    base3: 'sokak',        // tasarım / 3B altlığı: sokak · uydu · yok
     lat: 41.0256, lon: 28.9741, name: '',
     size: 750, ratio: 1,   // hazır genişlik (m) ve yükseklik/genişlik oranı (sol panel seçimi)
     w: 0, h: 0,            // çerçevenin serbest ölçüsü (m); 0 → size/ratio'dan türetilir. Haritada köşeden boyutlandırınca yazılır
@@ -17459,6 +17467,380 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 })();
 
 /* ==========================================================================
+   79-ctl-kent-3d.js — 3B görünümde çizim ve düzenleme
+   --------------------------------------------------------------------------
+   • Zemin: harita karoları (view3d.setGeo), sınırsız kipte mevcut doku parça parça (addChunk / dropChunk).
+   • Çizim: 2B'deki araçların hepsi 3B'de de çalışır; imlecin zemin noktası kullanılır (aynı taslak: rt.ed.draft).
+     Sol tık köşe ekler, çift tıklama / Enter bitirir, ilk köşeye tıklamak kapatır, Esc vazgeçer.
+   • Seç: nesneye tıkla (Shift ekler) ve sürükleyerek zeminde taşı. Boşlukta sol sürükleme kamerayı döndürür,
+     sağ tuş kaydırır, tekerlek yakınlaştırır. Mevcut binaya tıklayınca tasarıma alma / yıkma paneli açılır.
+   • Tutamaçlar (tek seçili nesne): köşe, kenar (paralel öteleme), döndürme, bina ve ağaç yüksekliği (koni:
+     yukarı-aşağı sürükle → kat), yol genişliği, ağaç aralığı. Sürüklerken ölçü etiketi; bırakınca tek geri-al adımı.
+   Geometri işlemleri 2B ile ortaktır (kent.dsnHandles).
+   ========================================================================== */
+(function () {
+  const App = window.App;
+  const ctl = App.ctl;
+  const kent = App.kent;
+  const rt = kent.rt;
+  const D = App.kentDsn, G = D.G, KD = App.kentDesign;
+
+  const st = () => App.store.get();
+  const K = () => kent.of(st());
+  const objs = () => KD.cur(KD.of(st().project)).objs;
+  const nf = (v, d) => Number(v).toLocaleString('tr-TR', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
+  const V = () => (rt.v3 && rt.v3.ready && rt.v3.ready() ? rt.v3 : null);
+  const off = () => (kent.dsnOff ? kent.dsnOff() : [0, 0]);
+  const toD = (g) => { const o = off(); return [g[0] - o[0], g[1] - o[1]]; };      // bağlam → tasarım
+  const toC = (p) => { const o = off(); return [p[0] + o[0], p[1] + o[1]]; };      // tasarım → bağlam
+
+  let ed = null, label = null, bound = false;
+
+  /* ---------------- sahne eşitleme ---------------- */
+  // ensure3d'den sonra ve her değişiklikte çağrılır (87-ctl-kent.js → kent.dsn3d)
+  kent.dsn3dSync = function (v) {
+    if (!v || !v.setGeo) return;
+    const k = K(), d = rt.data, o = d ? d.meta : (KD.of(st().project).origin || { lat: k.lat, lon: k.lon });
+    const gk = o.lat + ',' + o.lon + ',' + (k.base3 || 'sokak');
+    if (v.__geo !== gk) { v.__geo = gk; v.setGeo({ lat: o.lat, lon: o.lon, base: k.base3 || 'sokak' }); }
+    // sınırsız kip: yüklenen parçalar sahneye eklenir, atılanlar çıkarılır
+    if (d && d.meta.stream && v.addChunk) {
+      const have = new Set(v.chunkKeys()), want = kent.streamChunks(), sk = kent.dsnSkip ? kent.dsnSkip() : null;
+      want.forEach((c) => { if (!have.has(c.key)) v.addChunk(c.key, c.data, k.style, sk ? sk.fn : null); have.delete(c.key); });
+      have.forEach((key) => v.dropChunk(key));
+    }
+    handles();
+    if (!bound) bind(v);
+  };
+  (kent.streamListeners = kent.streamListeners || []).push(function (ev, c) {
+    const v = V();
+    if (!v || K().view !== 'model' || !rt.data || !rt.data.meta.stream) return;
+    if (ev === 'add') { const sk = kent.dsnSkip ? kent.dsnSkip() : null; v.addChunk(c.key, c.data, K().style, sk ? sk.fn : null); }
+    if (ev === 'drop') v.dropChunk(c.key);
+  });
+  function wantStream(v) {
+    if (kent.isBounded() || !v.viewInfo) return;
+    const vi = v.viewInfo(); if (!vi) return;
+    const c = toD([vi.x, vi.y]), r = Math.min(1500, vi.r * 0.8);
+    ctl.kentStreamWant(c[0] - r, c[1] - r, c[0] + r, c[1] + r);
+  }
+  ctl.kent3dBase = function () { const v = V(); if (v) { v.__geo = null; kent.dsn3dSync(v); } };
+  ctl.kent3dFit = function () {
+    const v = V(); if (!v) return;
+    const sel = K().sel, list = objs().filter((o) => !o.hide && o.pts && o.pts.length && (!sel.length || sel.indexOf(o.id) >= 0));
+    if (!list.length) return;
+    const b = G.bbox(list.flatMap((o) => o.pts)), c = toC([(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]);
+    v.lookAt(c[0], c[1], Math.max(80, Math.max(b.x1 - b.x0, b.y1 - b.y0) * 1.6));
+  };
+
+  /* ---------------- tutamaçlar ---------------- */
+  let hlist = [];
+  function handles() {
+    const v = V(); if (!v || !v.setHandles) return;
+    const k = K();
+    hlist = [];
+    if (k.view === 'model' && k.dtool === 'select' && k.sel.length === 1) {
+      const live = kent.dsnApi.liveObjs(), o = live.find((x) => x.id === k.sel[0]);
+      if (o && !o.lock) {
+        const vi = v.viewInfo(), mpp = vi ? vi.d / 900 : 0.2;
+        hlist = kent.dsnHandles.handlesOf(o, mpp * 1.6, '3d').filter((h) => h.kind !== 'fUp' && h.kind !== 'fDn');
+        if (o.t === 'bld' || o.t === 'tree' || o.t === 'treeline') {
+          const c = o.t === 'bld' ? G.centroid(o.pts) : o.pts[0], H = o.t === 'bld' ? D.heightOf(o) : (o.h || 8);
+          hlist.push({ kind: 'height', p: c, z: H + Math.max(2, mpp * 14) });
+        }
+      }
+    }
+    v.setHandles(hlist.map((h, i) => { const q = toC(h.p); return { key: String(i), pos: [q[0], q[1], h.z != null ? h.z : 0.6], kind: h.kind }; }));
+  }
+  App.store && setTimeout(function () { App.store.subscribe(function () { if (K().view === 'model' && !ed) { clearTimeout(handles.t); handles.t = setTimeout(handles, 30); } }); }, 0);
+
+  /* ---------------- etiket ---------------- */
+  function showLabel(text, at) {
+    const v = V(); if (!v || !rt.modelEl) return;
+    if (!label) { label = document.createElement('div'); label.className = 'k3-lab'; }
+    if (label.parentNode !== rt.modelEl) rt.modelEl.appendChild(label);
+    if (!text) { label.hidden = true; return; }
+    const q = v.project(at[0], at[1], at[2] || 0);
+    label.hidden = false; label.textContent = text;
+    label.style.transform = 'translate(' + Math.round(q[0]) + 'px,' + Math.round(q[1] - 28) + 'px)';
+  }
+
+  /* ---------------- çizim taslağı ---------------- */
+  ctl.kent3dDraft = function (cursor) {
+    const v = V(); if (!v) return;
+    const dr = rt.ed.draft;
+    if (!dr) { v.setDraft(null); showLabel(null); return; }
+    const pts = dr.pts.concat(cursor ? [cursor] : []);
+    const T = kent.DTOOLS[dr.t];
+    v.setDraft(pts.map(toC), T && T.kind === 'poly' && pts.length > 2);
+    if (cursor && dr.pts.length) {
+      const a = dr.pts[dr.pts.length - 1], cc = toC([(a[0] + cursor[0]) / 2, (a[1] + cursor[1]) / 2]);
+      showLabel(nf(Math.hypot(cursor[0] - a[0], cursor[1] - a[1]), 1) + ' m' + (T.kind === 'poly' && pts.length > 2 ? ' · ' + nf(G.area(pts)) + ' m²' : ''), [cc[0], cc[1], 1]);
+    } else showLabel(null);
+  };
+  function snap3(p, e, v) {
+    if (!K().snap || (e && e.altKey)) return p;
+    const s = D.snap(p, kent.dsnApi.snapCands(), Math.max(0.5, v.viewInfo().d / 110));
+    return s ? s.q.slice() : p;
+  }
+
+  /* ---------------- işaretçi ---------------- */
+  function stop(e) { e.stopPropagation(); e.preventDefault(); }
+  function bind(v) {
+    const el = rt.modelEl;
+    if (!el || bound) return;
+    bound = true;
+    v.onView(function () { clearTimeout(bind.t); bind.t = setTimeout(function () { wantStream(v); handles(); }, 200); });
+    // yakalama aşamasında: OrbitControls'tan önce karar verilir
+    el.addEventListener('pointerdown', down, true);
+    el.addEventListener('pointermove', move, true);
+    el.addEventListener('pointerup', up, true);
+    el.addEventListener('pointercancel', up, true);
+    el.addEventListener('dblclick', function (e) { if (rt.ed.draft && K().view === 'model') { stop(e); kent.dsnApi.finish(); ctl.kent3dDraft(); } }, true);
+    wantStream(v);
+  }
+  function down(e) {
+    const v = V(); if (!v || K().view !== 'model' || e.button !== 0) return;
+    const k = K(), T = kent.DTOOLS[k.dtool];
+    const g = v.groundAt(e.clientX, e.clientY); if (!g) return;
+    const p = toD(g);
+    if (T) {
+      stop(e);
+      if (T.kind === 'point') { kent.dsnApi.add(kent.dsnApi.make(k.dtool, [snap3(p, e, v)])); return; }
+      const q = snap3(p, e, v), dr = rt.ed.draft;
+      if (!dr) rt.ed.draft = { t: k.dtool, pts: [q] };
+      else {
+        const f = dr.pts[0], tol = v.viewInfo().d / 80;
+        if (T.kind === 'poly' && dr.pts.length >= 3 && Math.hypot(f[0] - q[0], f[1] - q[1]) <= tol) { kent.dsnApi.finish(); ctl.kent3dDraft(); return; }
+        dr.pts.push(q);
+      }
+      ctl.kent3dDraft(q); kent.dsnApi.schedule();
+      return;
+    }
+    if (k.dtool === 'pan') return;
+    // tutamaç
+    const hk = v.pickHandle(e.clientX, e.clientY);
+    if (hk != null && hlist[+hk]) {
+      stop(e);
+      const h = hlist[+hk], o = objs().find((x) => x.id === k.sel[0]);
+      if (!o) return;
+      v.setControlsEnabled(false);
+      ed = { kind: 'h', h: h, o0: JSON.parse(JSON.stringify(o)), p0: h.kind === 'height' ? h.p : p, id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
+      try { rt.modelEl.setPointerCapture(e.pointerId); } catch (err) { /* yok */ }
+      return;
+    }
+    // tasarım nesnesi
+    const pk = v.pickDesign(e.clientX, e.clientY);
+    if (pk) {
+      stop(e);
+      let ids = k.sel.slice();
+      if (e.shiftKey) ids = ids.indexOf(pk.id) >= 0 ? ids.filter((x) => x !== pk.id) : ids.concat([pk.id]);
+      else if (ids.indexOf(pk.id) < 0) ids = [pk.id];
+      ctl.kentSel(ids);
+      if (k.tab !== 'tasarim') ctl.kentSet({ tab: 'tasarim' });
+      const mov = objs().filter((x) => ids.indexOf(x.id) >= 0 && !x.lock);
+      if (mov.length && ids.indexOf(pk.id) >= 0) {
+        v.setControlsEnabled(false);
+        ed = { kind: 'move', o0: mov.map((x) => JSON.parse(JSON.stringify(x))), p0: p, id: e.pointerId, sx: e.clientX, sy: e.clientY, moved: false };
+        try { rt.modelEl.setPointerCapture(e.pointerId); } catch (err) { /* yok */ }
+      }
+      return;
+    }
+    // boşluk / mevcut bina: tık mı sürükleme mi (sürükleme kamerayı döndürür)
+    ed = { kind: 'click', p: p, sx: e.clientX, sy: e.clientY, shift: e.shiftKey };
+  }
+  function move(e) {
+    const v = V(); if (!v || K().view !== 'model') return;
+    if (rt.ed.draft && !ed) { const g = v.groundAt(e.clientX, e.clientY); if (g) ctl.kent3dDraft(snap3(toD(g), e, v)); return; }
+    if (!ed) return;
+    if (ed.kind === 'click') return;
+    stop(e);
+    if (!ed.moved && Math.hypot(e.clientX - ed.sx, e.clientY - ed.sy) < 3) return;
+    ed.moved = true;
+    const g = v.groundAt(e.clientX, e.clientY); if (!g) return;
+    const p = toD(g), live = {};
+    if (ed.kind === 'move') {
+      const dx = p[0] - ed.p0[0], dy = p[1] - ed.p0[1];
+      ed.o0.forEach((o) => { live[o.id] = kent.dsnHandles.applyHandle(o, { kind: 'move' }, [0, 0], [dx, dy]); });
+      const c = toC(G.centroid(live[ed.o0[0].id].pts.length > 2 ? live[ed.o0[0].id].pts : [live[ed.o0[0].id].pts[0], live[ed.o0[0].id].pts[0], live[ed.o0[0].id].pts[0]]));
+      showLabel('Δ ' + nf(Math.hypot(dx, dy), 1) + ' m', [c[0], c[1], 2]);
+    } else {
+      let q = p;
+      if (ed.h.kind === 'height') { const H = v.heightAt(e.clientX, e.clientY, toC(ed.h.p)); if (H == null) return; q = [ed.h.p[0], ed.h.p[1], Math.max(1, H - 1)]; }
+      else if (ed.h.kind === 'vtx') q = snap3(p, e, v);
+      const o = kent.dsnHandles.applyHandle(ed.o0, ed.h, ed.p0, q, e);
+      live[o.id] = o;
+      const hn = kent.dsnHandles.hint(o, ed.h), at = toC(hn.p);
+      showLabel(hn.t, [at[0], at[1], ed.h.kind === 'height' ? (o.t === 'bld' ? D.heightOf(o) : o.h) + 2 : 2]);
+    }
+    rt.ed.live = live;
+    kent.dsn3d(v, true);
+    handles();
+    kent.dsnApi.schedule();
+  }
+  function up(e) {
+    const v = V(); if (!v || !ed) return;
+    const E = ed; ed = null;
+    v.setControlsEnabled(true);
+    try { rt.modelEl.releasePointerCapture(e.pointerId); } catch (err) { /* yok */ }
+    if (E.kind === 'click') {
+      if (Math.hypot(e.clientX - E.sx, e.clientY - E.sy) > 4) return; // kamera döndürüldü
+      const ci = kent.dsnApi.hitCtx(E.p);
+      if (ci >= 0) { ctl.kentSel(['ctx:' + ci]); ctl.kentSet({ tab: 'tasarim' }); }
+      else if (!E.shift && K().sel.length) ctl.kentSel([]);
+      return;
+    }
+    stop(e);
+    const live = rt.ed.live; rt.ed.live = null; showLabel(null);
+    if (!E.moved || !live) { kent.dsn3d(v, true); return; }
+    const ids = Object.keys(live);
+    kent.dsnApi.kd({ op: 'upd', ids: ids, patch: (x) => { const L = live[x.id], q = { pts: L.pts, holes: L.holes }; ['w', 'h', 'rot', 'width', 'spacing', 'floors'].forEach((k2) => { if (L[k2] !== undefined && L[k2] !== x[k2]) q[k2] = L[k2]; }); return q; } });
+    // üretim zonu taşındıysa binaları da taşınır; biçimi değiştiyse aynı düzenle yeniden üretilir
+    const z = E.kind === 'move' ? E.o0.filter((o) => o.t === 'zone') : (E.o0.t === 'zone' ? [E.o0] : []);
+    z.forEach((zo) => {
+      const gen = objs().filter((o) => o.zone === zo.id && ids.indexOf(o.id) < 0);
+      if (!gen.length) return;
+      if (E.kind === 'move') { const dx = live[zo.id].pts[0][0] - zo.pts[0][0], dy = live[zo.id].pts[0][1] - zo.pts[0][1]; kent.dsnApi.kd({ op: 'upd', ids: gen.map((o) => o.id), patch: (x) => ({ pts: G.move(x.pts, dx, dy), holes: x.holes ? x.holes.map((hh) => G.move(hh, dx, dy)) : undefined }) }); }
+      else ctl.kentGen(zo.id, true);
+    });
+  }
+})();
+
+/* ==========================================================================
+   80-ctl-kent-stream.js — sınırsız altlıkta mevcut dokunun parça parça yüklenmesi
+   --------------------------------------------------------------------------
+   Alan sınırlandırılmadıysa (ui.kent.bounded = false) tasarım ve 3B görünümleri sınırsızdır: görünen bölgenin
+   mevcut binaları, yolları, yeşil ve su alanları 400 m'lik hücreler halinde (tasarım başlangıcına göre ızgara)
+   gezdikçe indirilir. Hücre verisi kendi merkezine göre metre cinsindendir; burada tasarım başlangıcının
+   düzlemine çevrilir ve birleşik veri (rt.streamData, meta.stream = true) olarak rt.data'ya konur.
+   • En yakın hücreler önce, en çok 2 eşzamanlı yükleme; görünür bölge değişince kuyruktaki uzak hücreler düşer.
+   • Görünüm 3 km'den genişse yükleme yapılmaz (yalnızca harita altlığı görünür).
+   • En çok 140 hücre bellekte tutulur; fazlası görünüm merkezine en uzak olandan atılır.
+   • Dinleyiciler: kent.streamListeners (2B bağlam katmanı, 3B parça ekleme).
+   ========================================================================== */
+(function () {
+  const App = window.App;
+  const ctl = App.ctl;
+  const kent = App.kent;
+  const rt = kent.rt;
+  const KD = App.kentDesign;
+
+  const CH = 400, MAX_CELLS = 140, PAR = 2, MAX_SPAN = 3000;
+  const S = (kent.stream = { CH: CH, origin: null, cells: new Map(), queue: [], active: 0, ver: 0, want: null, err: 0 });
+  kent.streamListeners = kent.streamListeners || [];
+  const K = () => kent.of(App.store.get());
+  const origin = () => KD.of(App.store.get().project).origin;
+  kent.isBounded = () => !!K().bounded;
+
+  function reset(o) {
+    S.origin = o ? { lat: o.lat, lon: o.lon } : null;
+    S.cells = new Map(); S.queue = []; S.ver++;
+    rebuild();
+  }
+  // hücre verisini başlangıç düzlemine çevir
+  function convert(d, cx, cy, latc) {
+    const f = kent.kx(latc) / kent.kx(S.origin.lat);
+    const P = (q) => [Math.round((cx + q[0] * f) * 100) / 100, Math.round((cy + q[1]) * 100) / 100];
+    const L = (l) => l.map(P), MP = (mp) => mp.map((pg) => pg.map(L));
+    return {
+      buildings: d.buildings.map((b) => Object.assign({}, b, { mp: MP(b.mp) })),
+      parts: d.parts.map((b) => Object.assign({}, b, { mp: MP(b.mp) })),
+      roads: d.roads.map((r) => Object.assign({}, r, { coords: L(r.coords) })),
+      green: d.green.map((g) => Object.assign({}, g, { mp: MP(g.mp) })),
+      water: d.water.map((g) => Object.assign({}, g, { mp: MP(g.mp) })),
+      waterLines: d.waterLines.map((g) => Object.assign({}, g, { coords: L(g.coords) })),
+      landuse: d.landuse.map((g) => Object.assign({}, g, { mp: MP(g.mp) })),
+      stops: d.stops.map((s) => Object.assign({}, s, { p: P(s.p) })),
+      source: d.meta.source,
+    };
+  }
+  // birleşik veri: hücreler sırayla eklenir (bina kimliğine göre yineleme atılır)
+  function rebuild() {
+    const out = { buildings: [], parts: [], roads: [], green: [], water: [], waterLines: [], landuse: [], stops: [] };
+    const seen = new Set();
+    let ext = 600, src = 'Overture Maps';
+    S.cells.forEach((c) => {
+      if (c.st !== 'ok') return;
+      const d = c.data;
+      d.buildings.forEach((b) => { if (!seen.has(b.id)) { seen.add(b.id); out.buildings.push(b); } });
+      ['parts', 'roads', 'green', 'water', 'waterLines', 'landuse', 'stops'].forEach((k) => { for (const x of d[k]) out[k].push(x); });
+      ext = Math.max(ext, Math.abs(c.cx) + CH, Math.abs(c.cy) + CH);
+      if (d.source) src = d.source;
+    });
+    const o = S.origin || { lat: K().lat, lon: K().lon };
+    out.meta = { lat: o.lat, lon: o.lon, w: Math.round(ext * 2), h: Math.round(ext * 2), stream: true, source: src };
+    rt.streamData = out;
+    if (!kent.isBounded()) { rt.data = out; rt.dirty3d = true; }
+  }
+  kent.streamRebuild = rebuild;
+  kent.streamChunks = () => Array.from(S.cells.values()).filter((c) => c.st === 'ok');
+
+  function pump() {
+    while (S.active < PAR && S.queue.length) {
+      const c = S.queue.shift();
+      if (c.st !== 'wait') continue;
+      c.st = 'load'; S.active++;
+      const ver = S.ver;
+      ctl.kentEngine().then((m) => m.loadArea({ lat: c.lat, lon: c.lon, w: CH, h: CH }, function () {})).then((d) => {
+        if (ver !== S.ver) return;
+        c.data = convert(d, c.cx, c.cy, c.lat); c.st = 'ok'; c.ts = Date.now();
+        rebuild();
+        kent.streamListeners.forEach((fn) => { try { fn('add', c); } catch (e) { /* dinleyici hatası akışı durdurmaz */ } });
+      }).catch(() => { if (ver === S.ver) { c.st = 'err'; S.err++; } }).then(() => {
+        if (ver !== S.ver) return;
+        S.active--; pump();
+        if (!S.active && !S.queue.length) kent.streamListeners.forEach((fn) => { try { fn('idle'); } catch (e) { /* yok */ } });
+      });
+    }
+  }
+  /* görünür bölge (tasarım metresi): x0, y0, x1, y1. Bölgedeki eksik hücreler yakından uzağa sıraya girer. */
+  ctl.kentStreamWant = function (x0, y0, x1, y1) {
+    if (kent.isBounded()) return;
+    const o = origin() || (S.origin ? S.origin : null);
+    if (!o) return;
+    if (!S.origin || S.origin.lat !== o.lat || S.origin.lon !== o.lon) reset(o);
+    if (Math.max(x1 - x0, y1 - y0) > MAX_SPAN) { S.queue = []; return; }
+    const pad = CH * 0.5;
+    const i0 = Math.floor((x0 - pad) / CH), i1 = Math.floor((x1 + pad) / CH), j0 = Math.floor((y0 - pad) / CH), j1 = Math.floor((y1 + pad) / CH);
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, want = [];
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const key = i + ':' + j;
+      let c = S.cells.get(key);
+      if (!c) {
+        const cx = (i + 0.5) * CH, cy = (j + 0.5) * CH;
+        c = { key: key, i: i, j: j, cx: cx, cy: cy, lat: S.origin.lat + cy / kent.KY, lon: S.origin.lon + cx / kent.kx(S.origin.lat), st: 'wait' };
+        S.cells.set(key, c);
+      }
+      if (c.st === 'wait') want.push(c);
+    }
+    want.sort((a, b) => Math.hypot(a.cx - mx, a.cy - my) - Math.hypot(b.cx - mx, b.cy - my));
+    // kuyrukta olup artık görünmeyen hücreler bekleme durumunda kalır, sıradan çıkar
+    S.queue = want;
+    // bellek sınırı: en uzak hücreler atılır
+    const ok = Array.from(S.cells.values()).filter((c) => c.st === 'ok');
+    if (ok.length > MAX_CELLS) {
+      ok.sort((a, b) => Math.hypot(b.cx - mx, b.cy - my) - Math.hypot(a.cx - mx, a.cy - my));
+      ok.slice(0, ok.length - MAX_CELLS).forEach((c) => { S.cells.delete(c.key); kent.streamListeners.forEach((fn) => { try { fn('drop', c); } catch (e) { /* yok */ } }); });
+      rebuild();
+    }
+    pump();
+  };
+  kent.streamBusy = () => S.active > 0 || S.queue.length > 0;
+
+  /* sınırlı / sınırsız alan */
+  ctl.kentBounded = function (on) {
+    const k = K();
+    if (!!k.bounded === !!on) return;
+    ctl.kentSet({ bounded: !!on });
+    if (on) { if (rt.areaData) { rt.data = rt.areaData; rt.dirty3d = true; } else { rt.data = null; } }
+    else { rt.data = rt.streamData || null; rt.dirty3d = true; if (k.view === 'plan' || k.view === 'ozet') ctl.kentView('tasarim'); }
+    if (App.kentFrame) App.kentFrame.sync();
+    if (ctl.kentDsnDraw) ctl.kentDsnDraw();
+    if (ctl.kentDsnCtxDirty) ctl.kentDsnCtxDirty();
+  };
+})();
+
+/* ==========================================================================
    81-ctl-kent-render.js — 3B görünümden yapay zekâ render'ı (Stability AI · Structure)
    --------------------------------------------------------------------------
    • Görüntü: 3B tuvalin o anki karesi (saydam zemin açık gök rengine oturtulur), en uzun kenar 1536 px,
@@ -18167,6 +18549,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     let t;
     if (T) t = T.label + ': ' + T.hint + (T.kind === 'poly' ? ' Köşeleri tıklayın, çift tıklayın ya da Enter ile kapatın; boşlukta sürükleyince dikdörtgen.' : T.kind === 'line' ? ' Çift tıklama ya da Enter bitirir.' : '') + ' Esc vazgeçer.';
     else if (k.dtool === 'pan') t = 'Sürükleyerek kaydırın, tekerlekle yakınlaştırın.';
+    else if (k.view === 'model') t = '3B: nesneye tıklayıp sürükleyerek taşıyın · koni tutamacıyla katı artırıp azaltın · köşe, kenar ve halka tutamaçlarıyla biçimlendirip döndürün · boşlukta sol tuş döndürür, sağ tuş kaydırır';
     else t = 'Nesneye tıklayın (Shift ekler), sürükleyerek taşıyın, köşelerden düzenleyin · boşlukta sürükleyince kutu seçimi · mevcut binaya tıklayıp tasarıma alabilir ya da yıkabilirsiniz · ? kısayollar';
     return h('div', { class: 'kd-hint' }, t);
   };
@@ -18212,10 +18595,14 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   /* ---------------- ortak sayı girişi ---------------- */
   function num(label, value, o) {
     const id = 'kd-' + (o.id || label.replace(/[^a-z0-9]/gi, '').toLowerCase());
-    return ui.fld2(label, h('div', { class: 'kd-num' },
+    return ui.fld2(label, h('div', { class: 'kd-numw' }, h('div', { class: 'kd-num' },
       h('input', { id: id, class: 'inp mono', type: 'number', inputmode: 'decimal', min: o.min, max: o.max, step: o.step || 1, value: value == null ? '' : String(Math.round(value * 100) / 100), disabled: !!o.disabled,
         onchange: (e) => { let v = parseFloat(String(e.target.value).replace(',', '.')); if (!isFinite(v)) return; if (o.min != null) v = Math.max(o.min, v); if (o.max != null) v = Math.min(o.max, v); o.set(v); } }),
-      o.unit ? h('span', { class: 'kd-unit' }, o.unit) : null), o.hint);
+      o.unit ? h('span', { class: 'kd-unit' }, o.unit) : null),
+      // canlı kaydırıcı: sürükledikçe model güncellenir, bırakınca tek geri-al adımı (ctl.kentLive)
+      o.min != null && o.max != null && o.slider !== false && !o.disabled ? h('input', { class: 'kd-rng', type: 'range', min: o.min, max: o.max, step: o.step || 1, value: value == null ? o.min : value, keep: true, 'aria-label': label,
+        oninput: (e) => { const v = parseFloat(e.target.value); if (isFinite(v)) ctl().kentLive(() => o.set(v)); },
+        onchange: () => ctl().kentLive(null, 'end') }) : null), o.hint);
   }
   function sel(label, value, options, set, hint) {
     return ui.fld2(label, h('select', { class: 'inp', value: value, onchange: (e) => set(e.target.value) }, options.map((x) => h('option', { key: x[0], value: x[0] }, x[1]))), hint);
@@ -18299,7 +18686,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const dm = D.barDims(o.pts);
     return [
       ui.section('Kütle', h('div', { class: 'sec-box' },
-        ui.fld2('Kat', ui.stepper({ label: 'Kat adedi', value: o.floors, min: 1, max: 80, onchange: (v) => set({ floors: v }) })),
+        ui.fld2('Kat', h('div', { class: 'kd-numw' }, ui.stepper({ label: 'Kat adedi', value: o.floors, min: 1, max: 80, onchange: (v) => set({ floors: v }) }),
+          h('input', { class: 'kd-rng', type: 'range', min: 1, max: 60, step: 1, value: o.floors, keep: true, 'aria-label': 'Kat adedi', oninput: (e) => c.kentLive(() => set({ floors: Number(e.target.value) })), onchange: () => c.kentLive(null, 'end') }))),
         num('Zemin kat yüksekliği', o.gh, { min: 2.6, max: 8, step: 0.1, unit: 'm', set: (v) => set({ gh: v }) }),
         num('Normal kat yüksekliği', o.fh, { min: 2.6, max: 6, step: 0.1, unit: 'm', set: (v) => set({ fh: v }) }),
         ui.fld2('Çatı', ui.segmented({ label: 'Çatı', wide: true, value: o.roof || 'flat', options: [{ v: 'flat', label: 'Düz' }, { v: 'gable', label: 'Beşik' }, { v: 'mono', label: 'Tek eğim' }], onchange: (v) => set({ roof: v }) })),
@@ -18335,7 +18723,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         ui.toggle({ label: 'Gürültü kaynağı', on: !!nz.on, onclick: () => setN({ on: !nz.on }) }),
         nz.on ? [
           num('Hız sınırı', nz.speed, { id: 'nsp', min: 20, max: 130, step: 10, unit: 'km/sa', set: (v) => setN({ speed: v }) }),
-          num('Günlük trafik (YOGT)', nz.aadt, { id: 'nq', min: 100, max: 150000, step: 100, unit: 'araç', set: (v) => setN({ aadt: v }), hint: 'Yıllık ortalama günlük trafik' }),
+          num('Günlük trafik (YOGT)', nz.aadt, { id: 'nq', min: 100, max: 60000, step: 100, unit: 'araç', set: (v) => setN({ aadt: v }), hint: 'Yıllık ortalama günlük trafik' }),
           num('Ağır taşıt', nz.heavy, { id: 'nhv', min: 0, max: 60, unit: '%', set: (v) => setN({ heavy: v }) }),
           num('Sert zemin', nz.hard, { id: 'nhd', min: 0, max: 100, step: 5, unit: '%', set: (v) => setN({ hard: v }), hint: 'Yol çevresinde beton, asfalt ve su oranı' }),
           num('Hedef eşik', nz.dba, { id: 'ndb', min: 40, max: 75, step: 1, unit: 'dBA', set: (v) => setN({ dba: v }) }),
@@ -18512,7 +18900,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         num('Hedef emsal', tg.far, { id: 'tfar', min: 0.1, max: 12, step: 0.1, set: (v) => c.kentTargets({ far: v }) }),
         num('En çok TAKS', tg.scr, { id: 'tscr', min: 0.05, max: 1, step: 0.01, set: (v) => c.kentTargets({ scr: v }) }),
         num('Ortalama kat', tg.floors, { id: 'tfl', min: 1, max: 60, step: 0.5, set: (v) => c.kentTargets({ floors: v }) }),
-        num('Daire sayısı', tg.units, { id: 'tun', min: 0, max: 100000, step: 1, set: (v) => c.kentTargets({ units: Math.round(v) }), hint: '0: denetlenmez' }),
+        num('Daire sayısı', tg.units, { id: 'tun', min: 0, max: 100000, step: 1, slider: false, set: (v) => c.kentTargets({ units: Math.round(v) }), hint: '0: denetlenmez' }),
         num('Otopark / daire', tg.parkRatio, { id: 'tpr', min: 0, max: 4, step: 0.05, set: (v) => c.kentTargets({ parkRatio: v }) }),
         num('En az yeşil oranı', tg.green, { id: 'tgr', min: 0, max: 1, step: 0.01, set: (v) => c.kentTargets({ green: v }) }),
         num('Verim (net / brüt)', tg.eff, { id: 'tef', min: 0.5, max: 0.95, step: 0.01, set: (v) => c.kentTargets({ eff: v }), hint: 'Tip planı olmayan binalarda net alan kestirimi' })), null, 'kd-tg2'),
@@ -18664,13 +19052,16 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         res && res.length ? h('ul', { class: 'kent-res' }, res.map((r, i) => h('li', { key: i },
           h('button', { type: 'button', class: 'kent-res-b', onclick: () => c.kentPick(r) }, h('b', {}, r.name), h('span', {}, r.label))))) : null,
         note(k.lat.toFixed(5) + '° K, ' + k.lon.toFixed(5) + '° D', 'mono')), null, 'kloc'),
-      ui.section('Alan', h('div', { class: 'sec-box' },
+      ui.section('Çalışma alanı', h('div', { class: 'sec-box' },
+        ui.segmented({ label: 'Çalışma alanı', wide: true, value: k.bounded ? 'sinirli' : 'sinirsiz', options: [{ v: 'sinirsiz', label: 'Sınırsız', title: 'Çerçeve yok: harita her yöne uzanır, mevcut doku gezdikçe yüklenir' }, { v: 'sinirli', label: 'Sınırlı alan', title: 'Çerçeveyle seçilen alan: pafta, özet ve ölçekli çıktılar' }], onchange: (v) => c.kentBounded(v === 'sinirli') }),
+        ui.fld2('Altlık', ui.segmented({ label: 'Tasarım ve 3B altlığı', wide: true, value: k.base3 || 'sokak', options: [{ v: 'sokak', label: 'Sokak' }, { v: 'uydu', label: 'Uydu' }, { v: 'yok', label: 'Yok' }], onchange: (v) => { c.kentSet({ base3: v }); c.kentBase(v === 'yok' ? 'sokak' : v); if (c.kentDsnCtxDirty) c.kentDsnCtxDirty(); if (c.kent3dBase) c.kent3dBase(v); } })),
+        note(k.bounded ? 'Sınırlı alan: aşağıdaki çerçeveyle seçilen alanın verisi kullanılır; pafta, alan özeti ve ölçekli çıktılar bu alana göredir. Tasarım ve 3B yine sınırsız altlık üzerindedir.' : 'Sınırsız: çerçeve yoktur; harita her yöne uzanır, kaydırdıkça ve yakınlaştırdıkça mevcut binalar parça parça yüklenir (görünüm 3 km\'den genişken yalnızca harita görünür). Pafta ve alan özeti için “Sınırlı alan”a geçin.')), null, 'kmode2'),
+      !k.bounded ? null : ui.section('Alan', h('div', { class: 'sec-box' },
         // haritada köşeden boyutlandırılınca ölçü serbest olur: listede "Serbest" görünür, hazır seçime dönülebilir
         ui.fld2('Genişlik', h('select', { id: 'kent-size', class: 'inp', value: free ? 'free' : String(k.size), onchange: (e) => { if (e.target.value !== 'free') c.kentArea({ size: Number(e.target.value) }); } },
           free ? h('option', { key: 'free', value: 'free' }, poly ? 'Serbest biçim · ' + poly.length + ' köşe' : 'Serbest · ' + nf(d.w) + ' × ' + nf(d.h) + ' m') : null,
           kent.SIZES.map((s) => h('option', { key: s, value: String(s) }, s + ' m')))),
         ui.fld2('Oran', ui.segmented({ label: 'Pafta oranı', wide: true, value: free ? null : k.ratio, options: kent.RATIOS, onchange: (v) => c.kentArea(free ? { size: Math.min(3000, Math.max(100, Math.round(d.w / 10) * 10)), ratio: v } : { ratio: v }) })),
-        ui.fld2('Altlık', ui.segmented({ label: 'Harita altlığı', wide: true, value: k.base, options: [{ v: 'sokak', label: 'Sokak' }, { v: 'uydu', label: 'Uydu' }], onchange: (v) => c.kentBase(v) })),
         note(poly
           ? 'Çizilecek alan: serbest biçim, ' + poly.length + ' köşe (dış kutu ' + nf(d.w) + ' × ' + nf(d.h) + ' m). Haritada köşeleri ayrı ayrı çekin, kenardaki + ile köşe ekleyin, köşeye çift tıklayarak silin. Veri dış kutu olarak indirilip alana göre kesilir.'
           : 'Çizilecek alan: ' + nf(d.w) + ' × ' + nf(d.h) + ' m · ' + nf(d.w * d.h / 10000, 2) + ' ha. Haritada çerçeveyi sürükleyerek taşıyın, köşe ve kenarlarından boyutlandırın; serbest biçim (üçgen, asimetrik) için haritadaki kilidi açın.'),
@@ -18790,7 +19181,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 
   /* ---------------- pafta ---------------- */
   K.board = function (state, d) {
-    const k = kent.of(state), c = ctl(), has = !!rt.data, view = k.view;
+    const k = kent.of(state), c = ctl(), stream = !!(rt.data && rt.data.meta.stream), has = !!rt.data && !stream, view = k.view;
     const cls = (id) => 'kent-view kent-' + id + (view === id ? ' on' : '');
     let overlay = null;
     if (k.busy) {
@@ -18804,11 +19195,11 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       h('div', { key: 'kv-map', class: cls('map'), ref: (el) => c.kentMapRef(el) }),
       h('div', { key: 'kv-plan', class: cls('plan'), ref: (el) => { rt.planEl = el; }, onwheel: c.kentWheel, onpointerdown: c.kentDown, onpointermove: c.kentDrag, onpointerup: c.kentUp, onpointercancel: c.kentUp },
         h('div', { class: 'kent-paper', ref: (el) => { rt.paperEl = el; c.kentApplyPZ(); }, html: rt.svg || '' })),
-      h('div', { key: 'kv-model', class: cls('model'), ref: (el) => c.kentModelRef(el) }),
+      h('div', { key: 'kv-model', class: cls('model'), 'data-tool': k.dtool, ref: (el) => c.kentModelRef(el) }),
       h('div', { key: 'kv-ozet', class: cls('ozet') }, view === 'ozet' && has && rt.eng ? ozet(state, k) : null),
       h('div', { key: 'kv-dsn', class: 'kent-view kent-dsn' + (view === 'tasarim' ? ' on' : ''), tabindex: '0', 'aria-label': 'Tasarım çizim alanı', ref: (el) => c.kentDsnRef(el) }),
       view === 'tasarim' && ui.kentDsn ? h('div', { key: 'kv-dsn-ui', class: 'kd-ui' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
-      view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.legend(state)) : null,
+      view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
       ui.kentAi ? h('div', { key: 'kv-ai', class: 'ka-wrap' }, ui.kentAi.panel(state)) : null,
       ui.kentRender ? h('div', { key: 'kv-rn', class: 'ka-wrap' }, ui.kentRender.viewer(state), ui.kentRender.panel(state)) : null,
       overlay);
@@ -18822,12 +19213,12 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     return ui.boardPage(state, d, {
       label: 'Kent dokusu paftası',
       stage: stage,
-      scale: m ? nf(rt.data.buildings.length) + ' bina · ' + m.w + '×' + m.h + ' m' : 'Alan seçilmedi',
+      scale: stream ? 'Sınırsız · ' + nf(rt.data.buildings.length) + ' mevcut bina yüklü' : m ? nf(rt.data.buildings.length) + ' bina · ' + m.w + '×' + m.h + ' m' : 'Alan seçilmedi',
       foot: h('p', { class: 'board-hint' }, hint),
       tools: [
         { k: 'seg', label: 'Görünüm', value: view, options: [{ v: 'map', label: 'Harita' }, { v: 'plan', label: 'Pafta' }, { v: 'tasarim', label: 'Tasarım' }, { v: 'model', label: '3B' }, { v: 'ozet', label: 'Özet' }], onchange: (v) => c.kentView(v) },
         { k: 'sep' },
-        { k: 'btn', label: has ? 'Yeniden oluştur' : 'Paftayı oluştur', icon: 'target', strong: true, onclick: () => c.kentGenerate(), disabled: !!k.busy, title: 'Çerçevedeki alanın verisini indir ve çiz' },
+        { k: 'btn', label: has ? 'Yeniden oluştur' : 'Paftayı oluştur', icon: 'target', strong: true, onclick: () => { if (!k.bounded && c.kentDsnCenter && view !== 'map') { const cc = c.kentDsnCenter(); c.kentSet({ lat: cc.lat, lon: cc.lon }); setTimeout(() => c.kentGenerate(), 0); } else c.kentGenerate(); }, disabled: !!k.busy, title: k.bounded ? 'Çerçevedeki alanın verisini indir ve çiz' : 'Görünümün ortasında, Konum sekmesindeki ölçüde sınırlı bir alan aç: pafta, alan özeti ve ölçekli çıktılar' },
         view === 'plan' ? { k: 'icon', label: 'Sığdır', icon: 'expand', onclick: () => c.kentFit(), disabled: !has, title: 'Paftayı ekrana sığdır' } : null,
         view === 'tasarim' ? { k: 'icon', label: 'Nesnelere sığdır', icon: 'expand', onclick: () => c.kentDsnFit('obj'), title: 'Nesnelere sığdır (F)' } : null,
         view === 'tasarim' ? { k: 'icon', label: 'Bağlama sığdır', icon: 'fit', onclick: () => c.kentDsnFit('scene'), title: 'Bütün bağlam alanına sığdır' } : null,
@@ -18936,6 +19327,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   };
   ctl.kentPick = function (r) {
     clearTimeout(searchT); searchSeq++;
+    // sınırsız kipte tasarım görünümü bulunan yere gider (tasarım boşsa başlangıç noktası oraya taşınır)
+    if (!get().bounded && ctl.kentDsnGoto) { set({ name: r.name, q: r.name, results: null, searching: false, lat: r.lat, lon: r.lon }); ctl.kentDsnGoto(r.lat, r.lon); return; }
     set({ name: r.name, q: r.name, results: null, searching: false, lat: r.lat, lon: r.lon, view: 'map' });
     if (rt.map) { rt.map.setView(r.lat, r.lon, 16); setTimeout(function () { rt.map.invalidate(); if (App.kentFrame) App.kentFrame.sync(); }, 40); }
   };
@@ -18989,7 +19382,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
           const kx = kent.kx(c.lat);
           data = App.kentClip.clipData(data, poly.map((q) => [(q[1] - c.lon) * kx, (q[0] - c.lat) * kent.KY]));
         }
-        rt.data = data; rt.site = null; rt.dirty3d = true;
+        rt.data = data; rt.areaData = data; rt.site = null; rt.dirty3d = true;
+        if (!get().bounded) set({ bounded: true }); // pafta, sınırlı alanla çalışır
         rt.metrics = m.Site.builtMetrics(data);
         if (poly && data.meta.polyArea > 0) {
           const f = data.meta.w * data.meta.h / data.meta.polyArea, mt = rt.metrics;
@@ -19226,7 +19620,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 
   let api = null, M = null;          // motorun harita API'si ve Leaflet haritası
   let root = null, box = null, labA = null, labB = null, lab = null;
-  let tools = null, bRuler = null, bHere = null, bLock = null;
+  let tools = null, bRuler = null, bHere = null, bLock = null, bBound = null;
   let live = null;                   // sürükleme sırasında çerçeve { lat, lon, w, h }
   let drag = null;                   // { kind: 'move' | 'n'|'s'|'e'|'w'|'ne'|..., id, ... }
   let rafId = 0;
@@ -19282,6 +19676,14 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   function draw() {
     if (!M || !root || !root.isConnected) return;
     lockUI();
+    const bounded = !!get().bounded;
+    root.classList.toggle('kf-unb', !bounded);
+    if (bBound.dataset.on !== String(bounded)) {
+      bBound.dataset.on = String(bounded);
+      bBound.innerHTML = ICON.here + '<span>' + (bounded ? 'Sınırı kaldır' : 'Alanı sınırla') + '</span>';
+      bBound.title = bounded ? 'Çerçeveyi kaldır: sınırsız altlıkta çalış' : 'Pafta ve alan özeti için çerçeveyle bir alan seç';
+      bBound.setAttribute('aria-pressed', String(bounded));
+    }
     const pm = !!(PG.live || kent.polyOf(get()));
     root.classList.toggle('kp-mode', pm);
     if (pm) { PG.draw(); R.draw(); return; }
@@ -19765,6 +20167,10 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 
     // araç düğmeleri (sağ üst)
     tools = el('div', 'kf-tools', root);
+    // sınırsız kipte çerçeve gizlidir; bu düğme alanı sınırlar (çerçeveyi görünümün ortasında açar)
+    bBound = el('button', 'kf-t kf-bound', tools);
+    bBound.type = 'button';
+    bBound.addEventListener('click', () => { const on = !get().bounded; if (on) bringHere(); ctl().kentBounded(on); schedule(); });
     bHere = el('button', 'kf-t', tools);
     bHere.type = 'button'; bHere.innerHTML = ICON.here; bHere.title = 'Çerçeveyi haritanın ortasına getir';
     bHere.setAttribute('aria-label', 'Çerçeveyi haritanın ortasına getir');
@@ -19855,7 +20261,16 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   const scen = () => KD.cur(P());
   const objs = () => scen().objs;
   const setK = (patch) => ctl.kentSet(patch);
-  const kd = (a) => ctl.dispatch(Object.assign({ type: 'KD' }, a));
+  const kd = (a) => ctl.dispatch(Object.assign({ type: 'KD', live: !!rt.liveMode }, a));
+  /* canlı değişiklik: kaydırıcı ilk kez kıpırdayınca bir geri-al noktası (SNAPSHOT) alınır; sürükleme boyunca
+     her değer geçmişe yazılmadan uygulanır; bırakınca (change) oturum kapanır → tek geri-al adımı. */
+  ctl.kentLive = function (fn, phase) {
+    if (phase !== 'end') {
+      if (!rt.liveDrag) { ctl.dispatch({ type: 'SNAPSHOT' }); rt.liveDrag = true; }
+      rt.liveMode = true;
+      try { fn(); } finally { rt.liveMode = false; }
+    } else { rt.liveDrag = false; if (fn) fn(); }
+  };
   const nf = (v, d) => Number(v).toLocaleString('tr-TR', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 });
 
   rt.dz = { k: 1, x: 0, y: 0, touched: false };
@@ -19900,7 +20315,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     return [(o.lon - d.meta.lon) * kent.kx(d.meta.lat), (o.lat - d.meta.lat) * kent.KY];
   }
   kent.dsnOff = off;
-  function half() { return rt.data ? [rt.data.meta.w / 2, rt.data.meta.h / 2] : [0, 0]; }
+  // sınırsız (akış) veride bağlam koordinatları tasarım başlangıcına göredir: kayma yok
+  function half() { return rt.data && !rt.data.meta.stream ? [rt.data.meta.w / 2, rt.data.meta.h / 2] : [0, 0]; }
   function vpRect() { return rt.dsnEl ? rt.dsnEl.getBoundingClientRect() : { left: 0, top: 0, width: 800, height: 600 }; }
   // tasarım metresi → görünüm alanı pikseli
   function toS(p, R) {
@@ -19923,18 +20339,24 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     kd({ op: 'origin', origin: o });
   }
 
-  /* ---------------- görünüm alanı ---------------- */
-  let paper = null, layer = null, raf = 0;
+  /* ---------------- görünüm alanı ----------------
+     Katmanlar (alttan üste): harita karoları (kd-tiles, <img>) · mevcut doku (kd-ctx, SVG; bağlam koordinatında,
+     kaydırınca yalnızca dönüşüm değişir) · çizim katmanı (kd-layer, ekran koordinatı, her karede yeniden). */
+  let tilesEl = null, ctxSvg = null, ctxG = null, layer = null, raf = 0;
   ctl.kentDsnRef = function (el) {
     if (!el || rt.dsnEl === el) return;
     rt.dsnEl = el;
     if (!subbed) { subbed = true; App.store.subscribe(function () { if (rt.dsnEl && K().view === 'tasarim') schedule(); }); }
     el.textContent = '';
-    paper = document.createElement('div');
-    paper.className = 'kent-paper kd-paper';
+    tilesEl = document.createElement('div');
+    tilesEl.className = 'kd-tiles';
+    ctxSvg = document.createElementNS(SVGNS, 'svg');
+    ctxSvg.setAttribute('class', 'kd-ctx');
+    ctxG = document.createElementNS(SVGNS, 'g');
+    ctxSvg.appendChild(ctxG);
     layer = document.createElementNS(SVGNS, 'svg');
     layer.setAttribute('class', 'kd-layer');
-    el.appendChild(paper); el.appendChild(layer);
+    el.appendChild(tilesEl); el.appendChild(ctxSvg); el.appendChild(layer);
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -19943,16 +20365,104 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     el.addEventListener('wheel', wheel, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => { if (!rt.dz.touched) fit(); else schedule(); }).observe(el);
-    paperSync(true);
     setTimeout(() => fit(), 30);
   };
-  let lastSvg = null;
-  function paperSync(force) {
-    if (!paper) return;
-    if (force || lastSvg !== rt.svg) { paper.innerHTML = rt.data ? rt.svg : ''; lastSvg = rt.svg; }
-    paper.style.display = rt.data ? '' : 'none';
-    paper.style.transform = 'translate(' + rt.dz.x + 'px,' + rt.dz.y + 'px) scale(' + rt.dz.k + ')';
+
+  /* --- harita karoları (Esri; Web Mercator karoları yerel metre düzlemine yerleştirilir) --- */
+  const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  const tileImgs = new Map();
+  const lon2t = (lon, z) => (lon + 180) / 360 * Math.pow(2, z);
+  const lat2t = (lat, z) => { const r = lat * Math.PI / 180; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * Math.pow(2, z); };
+  const t2lon = (x, z) => x / Math.pow(2, z) * 360 - 180;
+  const t2lat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / Math.pow(2, z)))) * 180 / Math.PI;
+  // görünür alanın tasarım metresi kutusu
+  function viewBox(R) { const a = toD(0, 0, R), b = toD(R.width, R.height, R); return { x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), y0: Math.min(a[1], b[1]), y1: Math.max(a[1], b[1]) }; }
+  function geoOrigin() { return P().origin || (rt.data && rt.data.meta) || { lat: K().lat, lon: K().lon }; }
+  function tilesSync(R) {
+    if (!tilesEl) return;
+    const base = K().base3 || 'sokak';
+    if (base === 'yok') { tilesEl.textContent = ''; tileImgs.clear(); return; }
+    const o = geoOrigin(), kx0 = kent.kx(o.lat), vb = viewBox(R);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    let z = Math.round(Math.log2(156543.03 * Math.cos(o.lat * Math.PI / 180) * rt.dz.k * dpr));
+    z = Math.max(3, Math.min(19, z));
+    const lonA = o.lon + vb.x0 / kx0, lonB = o.lon + vb.x1 / kx0, latA = o.lat + vb.y0 / kent.KY, latB = o.lat + vb.y1 / kent.KY;
+    let tx0, tx1, ty0, ty1;
+    for (;;) {
+      tx0 = Math.floor(lon2t(lonA, z)); tx1 = Math.floor(lon2t(lonB, z)); ty0 = Math.floor(lat2t(Math.min(85, latB), z)); ty1 = Math.floor(lat2t(Math.max(-85, latA), z));
+      if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= 90 || z <= 3) break;
+      z--;
+    }
+    const keep = new Set(), n = Math.pow(2, z);
+    const svc = base === 'uydu' ? 'World_Imagery' : 'World_Street_Map';
+    for (let x = tx0; x <= tx1; x++) for (let y = ty0; y <= ty1; y++) {
+      if (y < 0 || y >= n) continue;
+      const xx = ((x % n) + n) % n, key = svc + '/' + z + '/' + y + '/' + xx;
+      keep.add(key);
+      let im = tileImgs.get(key);
+      if (!im) { im = document.createElement('img'); im.alt = ''; im.decoding = 'async'; im.draggable = false; im.referrerPolicy = 'no-referrer'; im.src = ESRI + svc + '/MapServer/tile/' + z + '/' + y + '/' + xx; tileImgs.set(key, im); tilesEl.appendChild(im); }
+      // karo köşeleri → tasarım metresi → ekran
+      const a = toS([(t2lon(x, z) - o.lon) * kx0, (t2lat(y, z) - o.lat) * kent.KY], R), b = toS([(t2lon(x + 1, z) - o.lon) * kx0, (t2lat(y + 1, z) - o.lat) * kent.KY], R);
+      im.style.transform = 'translate(' + a[0].toFixed(1) + 'px,' + a[1].toFixed(1) + 'px)';
+      im.style.width = Math.ceil(b[0] - a[0] + 0.6) + 'px'; im.style.height = Math.ceil(b[1] - a[1] + 0.6) + 'px';
+    }
+    tileImgs.forEach((im, key) => { if (!keep.has(key)) { im.remove(); tileImgs.delete(key); } });
   }
+
+  /* --- mevcut doku (bağlam binaları): veri ya da yıkım değişince yeniden kurulur --- */
+  let ctxKey = null;
+  function ctxSync(R) {
+    if (!ctxSvg) return;
+    const d = rt.data, sk = kent.dsnSkip ? kent.dsnSkip() : null;
+    const key = (d ? (d.meta.stream ? 's' + d.buildings.length : 'a' + d.meta.lat + d.meta.w) : '-') + '|' + (sk ? sk.key : '') + '|' + (K().base3 || '');
+    if (key !== ctxKey) {
+      ctxKey = key;
+      if (!d) ctxG.innerHTML = '';
+      else {
+        const f = (q) => q[0].toFixed(1) + ' ' + q[1].toFixed(1);
+        let bp = '', gp = '', wp = '';
+        for (const b of d.buildings) { if (sk && sk.fn(b)) continue; for (const pg of b.mp) for (const r of pg) bp += 'M' + r.map(f).join('L') + 'Z'; }
+        // altlık yokken yeşil ve su da çizilir (harita karoları bunları zaten gösterir)
+        if ((K().base3 || 'sokak') === 'yok') {
+          for (const g of d.green) for (const pg of g.mp) for (const r of pg) gp += 'M' + r.map(f).join('L') + 'Z';
+          for (const g of d.water) for (const pg of g.mp) for (const r of pg) wp += 'M' + r.map(f).join('L') + 'Z';
+        }
+        ctxG.innerHTML = (gp ? '<path class="kd-cg" d="' + gp + '"/>' : '') + (wp ? '<path class="kd-cw" d="' + wp + '"/>' : '') + '<path class="kd-cb" d="' + bp + '"/>';
+      }
+    }
+    // bağlam koordinatı (x doğu, y kuzey) → ekran: matrix(k, 0, 0, -k, tx, ty)
+    const z = rt.dz, hh = half();
+    ctxSvg.setAttribute('width', R.width); ctxSvg.setAttribute('height', R.height);
+    ctxG.setAttribute('transform', 'matrix(' + z.k + ' 0 0 ' + (-z.k) + ' ' + (R.width / 2 + z.x + z.k * hh[0]).toFixed(2) + ' ' + (R.height / 2 + z.y + z.k * hh[1]).toFixed(2) + ')');
+  }
+  ctl.kentDsnCtxDirty = function () { ctxKey = null; schedule(); };
+  kent.streamListeners.push(function (ev) { if (ev !== 'idle') { ctxKey = null; schedule(); } if (rt.dsnEl && K().view === 'tasarim') schedule(); });
+
+  // arka plan: karolar + doku + akış isteği (gecikmeli)
+  let wantT = null;
+  function bgSync() {
+    if (!rt.dsnEl) return;
+    const R = vpRect();
+    tilesSync(R); ctxSync(R);
+    clearTimeout(wantT);
+    wantT = setTimeout(function () { if (!kent.isBounded() && K().view === 'tasarim') { ensureOrigin(); const vb = viewBox(vpRect()); ctl.kentStreamWant(vb.x0, vb.y0, vb.x1, vb.y1); } }, 220);
+  }
+  // sınırsız kipte bir yere git (arama): tasarım boşsa başlangıç noktası oraya taşınır
+  // görünüm merkezinin enlem / boylamı (sınırsız kipten pafta alanı açarken)
+  ctl.kentDsnCenter = function () {
+    const o = geoOrigin();
+    if (!rt.dsnEl) return { lat: o.lat, lon: o.lon };
+    const R = vpRect(), c = toD(R.width / 2, R.height / 2, R);
+    return { lat: o.lat + c[1] / kent.KY, lon: o.lon + c[0] / kent.kx(o.lat) };
+  };
+  ctl.kentDsnGoto = function (lat, lon) {
+    const o = P().origin, empty = !objs().length;
+    if (!o || empty) { kd({ op: 'origin', origin: { lat: lat, lon: lon } }); rt.dz.x = 0; rt.dz.y = 0; rt.dz.k = Math.max(rt.dz.k, 1); }
+    else { const R = vpRect(), x = (lon - o.lon) * kent.kx(o.lat), y = (lat - o.lat) * kent.KY; rt.dz.x = -rt.dz.k * x; rt.dz.y = rt.dz.k * y; void R; }
+    rt.dz.touched = true;
+    if (K().view !== 'tasarim' && K().view !== 'model') ctl.kentView('tasarim');
+    schedule();
+  };
   function schedule() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); }); }
   ctl.kentDsnDraw = schedule;
   let subbed = false; // store 99-main.js'te kurulur; abonelik görünüm ilk bağlandığında
@@ -19967,15 +20477,15 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const sel = K().sel;
     if (what === 'sel' && sel.length) pts = list.filter((o) => sel.indexOf(o.id) >= 0).flatMap((o) => o.pts);
     if (!pts.length && what !== 'scene') pts = list.flatMap((o) => o.pts);
-    if (!pts.length && rt.data) { const m = rt.data.meta, o = off(); pts = [[-m.w / 2 - o[0], -m.h / 2 - o[1]], [m.w / 2 - o[0], m.h / 2 - o[1]]]; }
-    if (!pts.length) pts = [[-150, -150], [150, 150]];
+    if (!pts.length && rt.data && !rt.data.meta.stream) { const m = rt.data.meta, o = off(); pts = [[-m.w / 2 - o[0], -m.h / 2 - o[1]], [m.w / 2 - o[0], m.h / 2 - o[1]]]; }
+    if (!pts.length) pts = [[-250, -250], [250, 250]];
     const b = G.bbox(pts), w = Math.max(20, b.x1 - b.x0), h = Math.max(20, b.y1 - b.y0);
     const z = rt.dz;
     z.k = Math.min(r.width / w, r.height / h) * 0.86;
     const c = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2], o = off(), hh = half();
     z.x = -z.k * (c[0] + o[0] + hh[0]); z.y = -z.k * (hh[1] - (c[1] + o[1]));
     z.touched = what != null;
-    paperSync(); schedule();
+    schedule();
   }
   ctl.kentDsnFit = fit;
 
@@ -20022,7 +20532,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 
   function draw() {
     if (!layer || !rt.dsnEl) return;
-    paperSync();
+    bgSync();
     const R = vpRect(), k = K(), z = rt.dz, sel = k.sel, list = liveObjs(), by = k.colorBy;
     layer.setAttribute('width', R.width); layer.setAttribute('height', R.height);
     layer.setAttribute('viewBox', '0 0 ' + R.width + ' ' + R.height);
@@ -20042,16 +20552,10 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       if (im) out.push('<g transform="translate(' + c[0].toFixed(1) + ' ' + c[1].toFixed(1) + ') rotate(' + (-(o.rot || 0)) + ')" opacity="' + (o.op == null ? 0.6 : o.op) + '"><image href="' + im.src + '" x="' + (-w / 2).toFixed(1) + '" y="' + (-h / 2).toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" preserveAspectRatio="none"/></g>');
       out.push('<g transform="translate(' + c[0].toFixed(1) + ' ' + c[1].toFixed(1) + ') rotate(' + (-(o.rot || 0)) + ')"><rect x="' + (-w / 2).toFixed(1) + '" y="' + (-h / 2).toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + h.toFixed(1) + '" class="kd-ref' + (S(o) ? ' sel' : '') + '"/></g>');
     });
-    // yıkım alanları: bağlam binalarını örter
-    const demo = vis.filter((o) => o.t === 'demo');
-    if (rt.data && (demo.length || (P().hideCtx && vis.some((o) => o.t === 'site')))) {
-      const site = P().hideCtx ? vis.find((o) => o.t === 'site') : null;
-      rt.data.buildings.forEach((b) => {
-        const ring = b.mp && b.mp[0] && b.mp[0][0];
-        if (!ring || ring.length < 3) return;
-        const ringD = ring.map(ctxToD), c = G.centroid(ringD);
-        if (demo.some((d) => G.inside(c, d.pts)) || (site && G.inside(c, site.pts))) out.push('<path d="' + path(ringD, R, true) + '" class="kd-gone"/>');
-      });
+    if (kent.isBounded()) {
+      const kk = K(), go = geoOrigin(), pl = kent.polyOf(kk), dm = kent.dims(kk), kx0 = kent.kx(go.lat);
+      const fp = pl ? pl.map((q) => [(q[1] - go.lon) * kx0, (q[0] - go.lat) * kent.KY]) : (function () { const cx = (kk.lon - go.lon) * kx0, cy = (kk.lat - go.lat) * kent.KY; return G.rect(cx - dm.w / 2, cy - dm.h / 2, cx + dm.w / 2, cy + dm.h / 2); })();
+      out.push('<path d="' + path(fp, R, true) + '" class="kd-frame"/>');
     }
     vis.filter((o) => o.t === 'demo').forEach((o) => out.push('<path d="' + path(o.pts, R, true) + '" class="kd-demo' + (S(o) ? ' sel' : '') + '"/>'));
     // proje sınırı, zonlar, istatistik zonları
@@ -20123,17 +20627,16 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     // seçim tutamaçları
     if (k.dtool === 'select' && sel.length === 1) {
       const o = list.find((x) => x.id === sel[0]);
-      if (o && !o.lock && o.t !== 'ref' && o.t !== 'tree') {
-        const closed = o.pts.length > 2 && o.t !== 'road' && o.t !== 'treeline';
-        const n = closed ? o.pts.length : o.pts.length - 1;
-        for (let i = 0; i < n; i++) { const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length], m = toS([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], R); out.push('<g class="kd-mid" transform="translate(' + m[0].toFixed(1) + ' ' + m[1].toFixed(1) + ')"><circle r="7"/><path d="M-3.5 0H3.5M0 -3.5V3.5"/></g>'); }
-        o.pts.forEach((p) => { const q = toS(p, R); out.push('<rect x="' + (q[0] - 5.5).toFixed(1) + '" y="' + (q[1] - 5.5).toFixed(1) + '" width="11" height="11" rx="3" class="kd-vtx"/>'); });
-      }
-      if (o && o.t === 'ref' && !o.lock) {
-        const c = toS(o.pts[0], R), w = (o.w || 100) * z.k, hh = (o.h || 100) * z.k, a = -(o.rot || 0) * Math.PI / 180;
-        const cs = Math.cos(a), sn = Math.sin(a), q = [c[0] + (w / 2) * cs - (hh / 2) * sn, c[1] + (w / 2) * sn + (hh / 2) * cs];
-        out.push('<rect x="' + (q[0] - 6).toFixed(1) + '" y="' + (q[1] - 6).toFixed(1) + '" width="12" height="12" rx="3" class="kd-vtx"/>');
-      }
+      if (o) handlesOf(o, 1 / z.k, '2d').forEach((hd) => {
+        const q = toS(hd.p, R), X = q[0].toFixed(1), Y = q[1].toFixed(1);
+        if (hd.kind === 'vtx' || hd.kind === 'refScale') out.push('<rect x="' + (q[0] - 5.5).toFixed(1) + '" y="' + (q[1] - 5.5).toFixed(1) + '" width="11" height="11" rx="3" class="kd-vtx"/>');
+        else if (hd.kind === 'mid') out.push('<g class="kd-mid" transform="translate(' + X + ' ' + Y + ')"><circle r="7"/><path d="M-3.5 0H3.5M0 -3.5V3.5"/></g>');
+        else if (hd.kind === 'rot') { const c = toS(rotCenter(o), R); out.push('<path d="M' + c[0].toFixed(1) + ' ' + c[1].toFixed(1) + 'L' + X + ' ' + Y + '" class="kd-rotl"/><g class="kd-rot" transform="translate(' + X + ' ' + Y + ')"><circle r="8"/><path d="M-3.6 1.6A4 4 0 1 0 -1.8 -3.4M-1.8 -3.4L-4.6 -3.6M-1.8 -3.4L-2.2 -0.6"/></g>'); }
+        else if (hd.kind === 'fUp' || hd.kind === 'fDn') out.push('<g class="kd-fl" transform="translate(' + X + ' ' + Y + ')"><circle r="9"/><path d="' + (hd.kind === 'fUp' ? 'M-4 0H4M0 -4V4' : 'M-4 0H4') + '"/></g>');
+        else if (hd.kind === 'w') out.push('<g class="kd-wh" transform="translate(' + X + ' ' + Y + ')"><circle r="6"/></g>');
+        else if (hd.kind === 'sp') out.push('<g class="kd-sph" transform="translate(' + X + ' ' + Y + ')"><circle r="7"/><path d="M-3 0H3"/></g>');
+      });
+      if (rt.ed.hint) { const hp = toS(rt.ed.hint.p, R); out.push('<text x="' + hp[0].toFixed(1) + '" y="' + (hp[1] - 14).toFixed(1) + '" class="kd-dim">' + esc(rt.ed.hint.t) + '</text>'); }
     }
     // kutu seçimi
     const bx = rt.ed.box;
@@ -20195,18 +20698,92 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     }
     return best ? best.o : null;
   }
-  function hitHandle(p, o) {
-    const tol = 9 / rt.dz.k;
-    if (!o || o.lock || o.t === 'tree') return null;
+  /* ---------------- tutamaçlar (2B ve 3B ortak) ----------------
+     handlesOf(o, mpp): tasarım metresinde tutamaç listesi; mpp = ekranda 1 pikselin metre karşılığı.
+       vtx  köşe (sürükle; çift tıklama siler)      mid   kenar ortası: yeni köşe ekle (2B)
+       edge kenar: paralel ötele (2B'de kenar çizgisi, 3B'de kenar ortası)   rot  döndür
+       fUp / fDn  kat + / − (2B, bina)               w     yol genişliği       sp   ağaç dizisi aralığı
+       refScale   referans görsel ölçeği
+     applyHandle(o0, h, p0, p, e): tutamaç sürüklenince nesnenin yeni hâli (o0 değişmez). */
+  const isPoly = (o) => ['site', 'zone', 'bld', 'park', 'parking', 'stat', 'demo'].indexOf(o.t) >= 0;
+  function rotCenter(o) { return o.t === 'ref' || o.t === 'tree' ? o.pts[0] : isPoly(o) ? G.centroid(o.pts) : (function () { const b = G.bbox(o.pts); return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]; })(); }
+  function handlesOf(o, mpp, mode) {
+    const H = [];
+    if (!o || o.lock) return H;
     if (o.t === 'ref') {
       const c = o.pts[0], a = (o.rot || 0) * Math.PI / 180, w = o.w || 100, hh = o.h || 100;
-      const q = [c[0] + (w / 2) * Math.cos(a) + (hh / 2) * Math.sin(a), c[1] + (w / 2) * Math.sin(a) - (hh / 2) * Math.cos(a)];
-      return Math.hypot(q[0] - p[0], q[1] - p[1]) <= tol ? { kind: 'refScale' } : null;
+      H.push({ kind: 'refScale', p: [c[0] + (w / 2) * Math.cos(a) + (hh / 2) * Math.sin(a), c[1] + (w / 2) * Math.sin(a) - (hh / 2) * Math.cos(a)] });
+      H.push({ kind: 'rot', p: [c[0] - Math.sin(a) * (hh / 2 + 26 * mpp), c[1] + Math.cos(a) * (hh / 2 + 26 * mpp)] });
+      return H;
     }
-    for (let i = 0; i < o.pts.length; i++) if (Math.hypot(o.pts[i][0] - p[0], o.pts[i][1] - p[1]) <= tol) return { kind: 'vtx', i: i };
-    const closed = o.t !== 'road' && o.t !== 'treeline';
-    const n = closed ? o.pts.length : o.pts.length - 1;
-    for (let i = 0; i < n; i++) { const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length]; if (Math.hypot((a[0] + b[0]) / 2 - p[0], (a[1] + b[1]) / 2 - p[1]) <= tol) return { kind: 'mid', i: i }; }
+    if (o.t === 'tree') return H;
+    const closed = isPoly(o), n = closed ? o.pts.length : o.pts.length - 1;
+    o.pts.forEach((p, i) => H.push({ kind: 'vtx', i: i, p: p }));
+    for (let i = 0; i < n; i++) {
+      const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (mode === '3d') { if (closed) H.push({ kind: 'edge', i: i, p: m }); }
+      else H.push({ kind: 'mid', i: i, p: m });
+    }
+    // döndürme: nesnenin üstünde (kuzeyde) sabit piksel uzaklıkta
+    const c = rotCenter(o), bb = G.bbox(o.pts);
+    H.push({ kind: 'rot', p: [c[0], bb.y1 + 26 * mpp], c: c });
+    if (o.t === 'bld' && mode !== '3d') { const q = G.centroid(o.pts); H.push({ kind: 'fDn', p: [q[0] - 22 * mpp, q[1] - 16 * mpp] }, { kind: 'fUp', p: [q[0] + 22 * mpp, q[1] - 16 * mpp] }); }
+    if (o.t === 'road' && o.pts.length >= 2) {
+      const a = o.pts[0], b = o.pts[1], nn = G.outNormal(a, b), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], w = (o.width || 7) / 2;
+      H.push({ kind: 'w', p: [m[0] - nn[0] * w, m[1] - nn[1] * w], sgn: -1 }, { kind: 'w', p: [m[0] + nn[0] * w, m[1] + nn[1] * w], sgn: 1 });
+    }
+    if (o.t === 'treeline') { const tp = D.treeLine(o.pts, o.spacing); if (tp.length >= 2) H.push({ kind: 'sp', p: tp[1] }); }
+    return H;
+  }
+  function rotPts(pts, c, a) { const cs = Math.cos(a), sn = Math.sin(a); return pts.map((q) => [c[0] + (q[0] - c[0]) * cs - (q[1] - c[1]) * sn, c[1] + (q[0] - c[0]) * sn + (q[1] - c[1]) * cs]); }
+  function applyHandle(o0, h, p0, p, e) {
+    const o = JSON.parse(JSON.stringify(o0));
+    if (h.kind === 'vtx') o.pts[h.i] = p.slice();
+    else if (h.kind === 'edge') {
+      const n = o.pts.length, a = o0.pts[h.i], b = o0.pts[(h.i + 1) % n], nn = G.outNormal(a, b);
+      const t = (p[0] - p0[0]) * nn[0] + (p[1] - p0[1]) * nn[1];
+      o.pts[h.i] = [a[0] + nn[0] * t, a[1] + nn[1] * t]; o.pts[(h.i + 1) % n] = [b[0] + nn[0] * t, b[1] + nn[1] * t];
+    } else if (h.kind === 'rot') {
+      const c = rotCenter(o0);
+      let da = Math.atan2(p[1] - c[1], p[0] - c[0]) - Math.atan2(p0[1] - c[1], p0[0] - c[0]);
+      if (e && e.shiftKey) da = Math.round(da / (Math.PI / 12)) * (Math.PI / 12); // Shift: 15° adım
+      if (o.t === 'ref') o.rot = Math.round(((o0.rot || 0) + da * 180 / Math.PI) * 10) / 10;
+      else { o.pts = rotPts(o0.pts, c, da); if (o0.holes) o.holes = o0.holes.map((hh) => rotPts(hh, c, da)); }
+    } else if (h.kind === 'w') {
+      o.width = Math.round(Math.max(2, Math.min(60, 2 * G.segNear(p, o0.pts[0], o0.pts[1]).d)) * 10) / 10;
+    } else if (h.kind === 'sp') {
+      const a = o0.pts[0], b = o0.pts[1], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      o.spacing = Math.round(Math.max(2, Math.min(40, ((p[0] - a[0]) * (b[0] - a[0]) + (p[1] - a[1]) * (b[1] - a[1])) / L)) * 10) / 10;
+    } else if (h.kind === 'refScale') {
+      const c = o0.pts[0], d0 = Math.hypot(p0[0] - c[0], p0[1] - c[1]), d1 = Math.hypot(p[0] - c[0], p[1] - c[1]), f = Math.max(0.05, d1 / Math.max(1e-6, d0));
+      o.w = Math.max(5, o0.w * f); o.h = Math.max(5, o0.h * f);
+    } else if (h.kind === 'height') {
+      // 3B: yükseklik tutamacı; p[2] = istenen yükseklik (m)
+      const f = Math.round((p[2] - (o0.gh || 4.5)) / (o0.fh || 3.1)) + 1;
+      if (o.t === 'bld') o.floors = Math.max(1, Math.min(80, f));
+      else if (o.t === 'tree' || o.t === 'treeline') o.h = Math.max(2, Math.min(40, Math.round(p[2] * 2) / 2));
+    } else if (h.kind === 'move') { const dx = p[0] - p0[0], dy = p[1] - p0[1]; o.pts = G.move(o0.pts, dx, dy); if (o0.holes) o.holes = o0.holes.map((hh) => G.move(hh, dx, dy)); }
+    if (o.pts && isPoly(o)) o.pts = G.round(o.pts);
+    return o;
+  }
+  // sürüklerken canlı ölçü yazısı
+  function handleHint(o, h) {
+    if (h.kind === 'rot') { const c = rotCenter(o); return { p: c, t: o.t === 'ref' ? nf(o.rot || 0, 1) + '°' : 'döndür' }; }
+    if (h.kind === 'w') return { p: o.pts[0], t: 'genişlik ' + nf(o.width, 1) + ' m' };
+    if (h.kind === 'sp') return { p: o.pts[0], t: 'aralık ' + nf(o.spacing, 1) + ' m · ' + D.treeLine(o.pts, o.spacing).length + ' ağaç' };
+    if (h.kind === 'height') return { p: o.pts[0], t: o.t === 'bld' ? o.floors + ' kat · ' + nf(D.heightOf(o), 1) + ' m' : nf(o.h, 1) + ' m' };
+    if (isPoly(o)) return { p: G.centroid(o.pts), t: nf(G.area(o.pts)) + ' m²' };
+    return { p: o.pts[0], t: nf(G.len(o.pts), 1) + ' m' };
+  }
+  kent.dsnHandles = { handlesOf: handlesOf, applyHandle: applyHandle, rotCenter: rotCenter, isPoly: isPoly, hint: handleHint };
+  function hitHandle(p, o) {
+    const tol = 9 / rt.dz.k;
+    if (!o) return null;
+    let best = null;
+    handlesOf(o, 1 / rt.dz.k, '2d').forEach((h) => { const d = Math.hypot(h.p[0] - p[0], h.p[1] - p[1]); if (d <= tol && (!best || d < best.d)) best = Object.assign({ d: d }, h); });
+    if (best) return best;
+    // kenar çizgisinin kendisi: paralel öteleme
+    if (!o.lock && isPoly(o)) for (let i = 0; i < o.pts.length; i++) { const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length]; if (G.segNear(p, a, b).d <= 5 / rt.dz.k) return { kind: 'edge', i: i, p: p }; }
     return null;
   }
   // bağlam binası vurma (tasarım metresinde)
@@ -20278,10 +20855,12 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const list = liveObjs(), cur1 = k.sel.length === 1 ? list.find((o) => o.id === k.sel[0]) : null;
     const hd = cur1 ? hitHandle(p, cur1) : null;
     if (hd) {
+      if (hd.kind === 'fUp' || hd.kind === 'fDn') { kd({ op: 'upd', ids: [cur1.id], patch: { floors: Math.max(1, Math.min(80, cur1.floors + (hd.kind === 'fUp' ? 1 : -1))) } }); return; }
       const o = JSON.parse(JSON.stringify(cur1));
       if (hd.kind === 'mid') { o.pts.splice(hd.i + 1, 0, p.slice()); hd.kind = 'vtx'; hd.i = hd.i + 1; }
-      rt.ed.drag = { kind: hd.kind, i: hd.i, id: o.id, o0: o, s0: s, p0: p, moved: false };
+      rt.ed.drag = { kind: 'h', h: hd, id: o.id, o0: o, s0: s, p0: p, moved: false };
       rt.ed.live = {}; rt.ed.live[o.id] = o;
+      rt.dsnEl.dataset.h = hd.kind;
       schedule();
       return;
     }
@@ -20336,16 +20915,12 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       if (rt.ed.snap) { dx = sp[0] - a0[0]; dy = sp[1] - a0[1]; }
       rt.ed.live = {};
       dg.o0.forEach((o) => { const n = Object.assign({}, o, { pts: G.move(o.pts, dx, dy) }); if (o.holes) n.holes = o.holes.map((hh) => G.move(hh, dx, dy)); rt.ed.live[o.id] = n; });
-    } else if (dg.kind === 'vtx') {
-      const o = JSON.parse(JSON.stringify(dg.o0)), n = o.pts.length;
-      const prev = o.pts[(dg.i + n - 1) % n];
-      o.pts[dg.i] = snapPt(p, e, prev, o.id);
+    } else if (dg.kind === 'h') {
+      let q = p;
+      if (dg.h.kind === 'vtx') { const n = dg.o0.pts.length; q = snapPt(p, e, dg.o0.pts[(dg.h.i + n - 1) % n], dg.o0.id); }
+      const o = applyHandle(dg.o0, dg.h, dg.p0, q, e);
       rt.ed.live = {}; rt.ed.live[o.id] = o;
-    } else if (dg.kind === 'refScale') {
-      const o = JSON.parse(JSON.stringify(dg.o0)), c = o.pts[0], d0 = Math.hypot(dg.p0[0] - c[0], dg.p0[1] - c[1]), d1 = Math.hypot(p[0] - c[0], p[1] - c[1]);
-      const f = Math.max(0.05, d1 / Math.max(1e-6, d0));
-      o.w = Math.max(5, dg.o0.w * f); o.h = Math.max(5, dg.o0.h * f);
-      rt.ed.live = {}; rt.ed.live[o.id] = o;
+      rt.ed.hint = handleHint(o, dg.h);
     }
     schedule();
   }
@@ -20354,7 +20929,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     rt.ed.drag = null;
     try { rt.dsnEl.releasePointerCapture(e.pointerId); } catch (err) { /* yok */ }
     if (!dg) return;
-    if (dg.kind === 'pan') { paperSync(); schedule(); return; }
+    if (dg.kind === 'pan') { schedule(); return; }
     if (dg.kind === 'draw') {
       const dr = rt.ed.draft;
       if (dr && dr.rect && dr.dragging) { // sürüklenen dikdörtgen
@@ -20383,7 +20958,9 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     if (!dg.moved || !live) { schedule(); return; }
     // tek eylemle kaydet
     const ids = Object.keys(live);
-    kd({ op: 'upd', ids: ids, patch: (x) => ({ pts: live[x.id].pts, holes: live[x.id].holes, w: live[x.id].w, h: live[x.id].h }) });
+    rt.ed.hint = null; if (rt.dsnEl) delete rt.dsnEl.dataset.h;
+    kd({ op: 'upd', ids: ids, patch: (x) => { const L = live[x.id], q = { pts: L.pts, holes: L.holes }; ['w', 'h', 'rot', 'width', 'spacing', 'floors'].forEach((k2) => { if (L[k2] !== undefined && L[k2] !== x[k2]) q[k2] = L[k2]; }); return q; } });
+    if (dg.kind === 'h' && live[dg.id] && live[dg.id].t === 'zone' && objs().some((x) => x.zone === dg.id) && dg.h.kind !== 'move') ctl.kentGen(dg.id, true);
     // taşınan / değişen üretim zonunun binaları: zon taşındıysa binalar da taşınır
     if (dg.kind === 'move') {
       const zs = dg.o0.filter((o) => o.t === 'zone');
@@ -20413,7 +20990,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const nk = Math.min(60, Math.max(0.02, z.k * Math.exp(-e.deltaY * 0.0015)));
     const mx = s[0] - R.width / 2, my = s[1] - R.height / 2;
     z.x = mx - (mx - z.x) * nk / z.k; z.y = my - (my - z.y) * nk / z.k; z.k = nk; z.touched = true;
-    paperSync(); schedule();
+    schedule();
   }
 
   /* ---------------- taslağı bitir ---------------- */
@@ -20445,6 +21022,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   }
   ctl.kentDsnAdd = function (o) { ensureOrigin(); add(o); };
   ctl.kentEnsureOrigin = ensureOrigin;
+  // 3B düzenleyici (79-ctl-kent-3d.js) aynı taslak, yapışma ve vurma işlevlerini kullanır
+  kent.dsnApi = { finish: function () { finish(); }, snapCands: snapCands, hitCtx: hitCtx, liveObjs: liveObjs, schedule: schedule, kd: kd, make: make, add: function (o) { ensureOrigin(); add(o); } };
 
   /* ---------------- araç ve klavye ---------------- */
   ctl.kentTool = function (t) {
@@ -20456,13 +21035,13 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   function typing(e) { const tg = (e.target && e.target.tagName) || ''; return tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT' || (e.target && e.target.isContentEditable); }
   document.addEventListener('keydown', function (e) {
     const s0 = st();
-    if (s0.ui.module !== 'kent' || K().view !== 'tasarim' || typing(e)) return;
+    if (s0.ui.module !== 'kent' || (K().view !== 'tasarim' && K().view !== 'model') || typing(e)) return;
     const k = K(), mod = e.ctrlKey || e.metaKey, key = e.key;
-    if (key === ' ') { rt.ed.space = true; e.preventDefault(); return; }
+    if (key === ' ' && K().view === 'tasarim') { rt.ed.space = true; e.preventDefault(); return; }
     if (rt.ed.draft) {
-      if (key === 'Enter') { e.preventDefault(); finish(); return; }
-      if (key === 'Escape') { e.preventDefault(); rt.ed.draft = null; schedule(); return; }
-      if (key === 'Backspace') { e.preventDefault(); rt.ed.draft.pts.pop(); if (!rt.ed.draft.pts.length) rt.ed.draft = null; schedule(); return; }
+      if (key === 'Enter') { e.preventDefault(); finish(); if (ctl.kent3dDraft) ctl.kent3dDraft(); return; }
+      if (key === 'Escape') { e.preventDefault(); rt.ed.draft = null; schedule(); if (ctl.kent3dDraft) ctl.kent3dDraft(); return; }
+      if (key === 'Backspace') { e.preventDefault(); rt.ed.draft.pts.pop(); if (!rt.ed.draft.pts.length) rt.ed.draft = null; schedule(); if (ctl.kent3dDraft) ctl.kent3dDraft(); return; }
     }
     if (key === 'Escape') { if (k.dtool !== 'select') ctl.kentTool('select'); else if (k.sel.length) selSet([]); else if (k.keys) setK({ keys: false }); return; }
     if ((key === 'Delete' || key === 'Backspace') && k.sel.length) { e.preventDefault(); ctl.kentDel(); return; }
@@ -20480,7 +21059,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const lk = key.toLowerCase();
     if (lk === 'v') { ctl.kentTool('select'); return; }
     if (lk === 'h' && e.shiftKey === false && k.sel.length) { ctl.kentHideSel(); return; }
-    if (lk === 'f') { fit(k.sel.length ? 'sel' : 'obj'); return; }
+    if (lk === 'f') { if (K().view === 'model') { if (ctl.kent3dFit) ctl.kent3dFit(); } else fit(k.sel.length ? 'sel' : 'obj'); return; }
     if (key === '?') { setK({ keys: !k.keys }); return; }
     const t = Object.keys(TOOLS).find((x) => TOOLS[x].key.toLowerCase() === lk);
     if (t) ctl.kentTool(t);
@@ -20518,25 +21097,30 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     kd({ op: 'upd', ids: ids, patch: { hide: true } });
     selSet([]);
   };
-  ctl.kentObj = function (id, patch) { kd({ op: 'upd', ids: Array.isArray(id) ? id : [id], patch: patch }); };
+  ctl.kentObj = function (id, patch) {
+    const ids = Array.isArray(id) ? id : [id];
+    kd({ op: 'upd', ids: ids, patch: patch });
+    // üretim zonunun parametreleri değişti: binalar aynı düzenle (tohum) hemen yeniden üretilir
+    if (patch && typeof patch === 'object' && patch.gen) ids.forEach((zid) => { const z = objs().find((o) => o.id === zid && o.t === 'zone'); if (z && objs().some((o) => o.zone === zid)) ctl.kentGen(zid, true); });
+  };
   ctl.kentSel = function (ids) { selSet(ids); };
   ctl.kentToggle = function (id, key) { const o = objs().find((x) => x.id === id); if (o) kd({ op: 'upd', ids: [id], patch: { [key]: !o[key] } }); };
 
   /* ---------------- üretim ---------------- */
-  ctl.kentGen = function (zid) {
+  // keep: aynı tohumla (parametre ya da biçim değişince yerleşim düzeni korunur); yoksa yeni varyasyon
+  ctl.kentGen = function (zid, keep) {
     const z = objs().find((o) => o.id === zid);
     if (!z) return;
     const o = Object.assign(D.genDefaults(), z.gen || {});
     if (!o.typs || !o.typs.length) { ctl.toast('En az bir tipoloji seçin.', 'error'); return; }
-    // farklı bir yerleşim için tohum her üretimde değişir
-    o.seed = (o.seed || 1) + 1;
+    if (!keep) o.seed = (o.seed || 1) + 1;
     const r = D.generate(z.pts, o);
-    const keep = objs().filter((x) => x.zone !== zid);
+    const rest = objs().filter((x) => x.zone !== zid);
     const mk = (b, i) => ({ id: KD.uid('b'), t: 'bld', name: 'Bina ' + z.name.replace(/[^0-9]/g, '') + '.' + (i + 1), zone: zid, pts: b.pts, holes: b.holes, floors: b.floors, gh: o.gh, fh: o.fh, roof: 'flat', pitch: 30, func: o.func, lvl: 'basic', typ: b.typ, tp: D.typePlanDefaults() });
-    kd({ op: 'set', objs: keep.map((x) => (x.id === zid ? Object.assign({}, x, { gen: Object.assign({}, x.gen, { seed: o.seed }) }) : x)).concat(r.buildings.map(mk)) });
+    kd({ op: 'set', objs: rest.map((x) => (x.id === zid ? Object.assign({}, x, { gen: Object.assign({}, x.gen, { seed: o.seed }) }) : x)).concat(r.buildings.map(mk)) });
     setK({ genMsg: { zone: zid, rep: r.report } });
     if (!r.buildings.length) ctl.toast(r.report.msg, 'error');
-    else ctl.toast(r.buildings.length + ' bina üretildi · emsal ' + nf(r.report.far, 2) + ' · ' + r.report.floors + ' kat', 'success');
+    else if (!keep) ctl.toast(r.buildings.length + ' bina üretildi · emsal ' + nf(r.report.far, 2) + ' · ' + r.report.floors + ' kat', 'success');
   };
   ctl.kentGenClear = function (zid) { kd({ op: 'set', objs: objs().filter((x) => x.zone !== zid) }); setK({ genMsg: null }); };
   // zonu bölgeye ayır: her blok ayrı üretim zonu olur
@@ -20922,15 +21506,17 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     };
   };
   // tasarım nesnelerini (bağlam koordinatına kaydırarak) 3B'ye ver
-  kent.dsn3d = function (v) {
+  // force: sürükleme sırasında canlı (rt.ed.live) nesnelerle her karede yeniden kur
+  kent.dsn3d = function (v, force) {
     if (!v || !v.buildDesign) return;
-    const of = rt.data ? off() : [0, 0], k = K(), list = objs().filter((o) => !o.hide && o.t !== 'ref' && o.t !== 'demo');
-    const key = JSON.stringify([of, k.colorBy, list.length]) + scen().id + ':' + (st().project.kent ? JSON.stringify(scen().objs).length : 0) + (rt.simRes && rt.simRes.kind === 'vsc' ? ':v' + k.sim.run : '');
-    if (rt.dsn3dKey !== key) {
+    const of = rt.data ? off() : [0, 0], k = K(), list = liveObjs().filter((o) => !o.hide && o.t !== 'ref');
+    const key = JSON.stringify([of, k.colorBy, list.length, k.sel]) + scen().id + ':' + (st().project.kent ? JSON.stringify(scen().objs).length : 0) + (rt.simRes && rt.simRes.kind === 'vsc' ? ':v' + k.sim.run : '');
+    if (force || rt.dsn3dKey !== key) {
       rt.dsn3dKey = key;
       const mv = (pts) => pts.map((q) => [q[0] + of[0], q[1] + of[1]]);
       const sim = rt.simRes;
       v.buildDesign({
+        sel: k.view === 'model' ? k.sel : [],
         objs: list.map((o) => Object.assign({}, o, { pts: mv(o.pts), holes: o.holes ? o.holes.map(mv) : undefined })),
         colorOf: (o) => (sim && sim.kind === 'vsc' && sim.bld && sim.bld[o.id] != null ? vscCol(sim.bld[o.id]) : bldColor(o, k.colorBy)),
         heightOf: D.heightOf,
@@ -20940,6 +21526,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       v.setSim(rt.simRes && rt.simRes.kind === k.sim.kind ? rt.simRes : null, of, (x) => (rt.simRes.kind === 'vsc' ? vscCol(x) : hoursCol(x, rt.simRes.max)));
     }
     if (k.sim.kind === 'shadow' || rt.simRes) { const sp = kent.dsnSunNow(); v.setSun(sp.alt, sp.az); }
+    if (!force && kent.dsn3dSync) kent.dsn3dSync(v);
   };
   function sync3d() {
     if (K().view !== 'model' || !rt.v3 || !rt.v3.ready || !rt.v3.ready()) return;
@@ -20962,6 +21549,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   ctl.kentTargets = function (patch) { kd({ op: 'targets', patch: patch }); };
   ctl.kentHideCtx = function (on) { kd({ op: 'hideCtx', on: on }); };
   ctl.kentDsnOpen = function () {
+    if (!kent.isBounded()) { ensureOrigin(); setTimeout(() => { if (!rt.dz.touched) fit(); else schedule(); }, 40); return; }
     // sayfa yenilendikten sonra: tasarımın konumunda bağlam verisi yoksa harita oraya gider
     const o = P().origin;
     if (o && !rt.data) {

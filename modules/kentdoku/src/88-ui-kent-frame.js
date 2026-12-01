@@ -26,7 +26,7 @@
 
   let api = null, M = null;          // motorun harita API'si ve Leaflet haritası
   let root = null, box = null, labA = null, labB = null, lab = null;
-  let tools = null, bRuler = null, bHere = null, bLock = null;
+  let tools = null, bRuler = null, bHere = null, bLock = null, bBound = null;
   let live = null;                   // sürükleme sırasında çerçeve { lat, lon, w, h }
   let drag = null;                   // { kind: 'move' | 'n'|'s'|'e'|'w'|'ne'|..., id, ... }
   let rafId = 0;
@@ -82,6 +82,14 @@
   function draw() {
     if (!M || !root || !root.isConnected) return;
     lockUI();
+    const bounded = !!get().bounded;
+    root.classList.toggle('kf-unb', !bounded);
+    if (bBound.dataset.on !== String(bounded)) {
+      bBound.dataset.on = String(bounded);
+      bBound.innerHTML = ICON.here + '<span>' + (bounded ? 'Sınırı kaldır' : 'Alanı sınırla') + '</span>';
+      bBound.title = bounded ? 'Çerçeveyi kaldır: sınırsız altlıkta çalış' : 'Pafta ve alan özeti için çerçeveyle bir alan seç';
+      bBound.setAttribute('aria-pressed', String(bounded));
+    }
     const pm = !!(PG.live || kent.polyOf(get()));
     root.classList.toggle('kp-mode', pm);
     if (pm) { PG.draw(); R.draw(); return; }
@@ -565,6 +573,10 @@
 
     // araç düğmeleri (sağ üst)
     tools = el('div', 'kf-tools', root);
+    // sınırsız kipte çerçeve gizlidir; bu düğme alanı sınırlar (çerçeveyi görünümün ortasında açar)
+    bBound = el('button', 'kf-t kf-bound', tools);
+    bBound.type = 'button';
+    bBound.addEventListener('click', () => { const on = !get().bounded; if (on) bringHere(); ctl().kentBounded(on); schedule(); });
     bHere = el('button', 'kf-t', tools);
     bHere.type = 'button'; bHere.innerHTML = ICON.here; bHere.title = 'Çerçeveyi haritanın ortasına getir';
     bHere.setAttribute('aria-label', 'Çerçeveyi haritanın ortasına getir');

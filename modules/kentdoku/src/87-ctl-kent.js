@@ -89,6 +89,8 @@
   };
   ctl.kentPick = function (r) {
     clearTimeout(searchT); searchSeq++;
+    // sınırsız kipte tasarım görünümü bulunan yere gider (tasarım boşsa başlangıç noktası oraya taşınır)
+    if (!get().bounded && ctl.kentDsnGoto) { set({ name: r.name, q: r.name, results: null, searching: false, lat: r.lat, lon: r.lon }); ctl.kentDsnGoto(r.lat, r.lon); return; }
     set({ name: r.name, q: r.name, results: null, searching: false, lat: r.lat, lon: r.lon, view: 'map' });
     if (rt.map) { rt.map.setView(r.lat, r.lon, 16); setTimeout(function () { rt.map.invalidate(); if (App.kentFrame) App.kentFrame.sync(); }, 40); }
   };
@@ -142,7 +144,8 @@
           const kx = kent.kx(c.lat);
           data = App.kentClip.clipData(data, poly.map((q) => [(q[1] - c.lon) * kx, (q[0] - c.lat) * kent.KY]));
         }
-        rt.data = data; rt.site = null; rt.dirty3d = true;
+        rt.data = data; rt.areaData = data; rt.site = null; rt.dirty3d = true;
+        if (!get().bounded) set({ bounded: true }); // pafta, sınırlı alanla çalışır
         rt.metrics = m.Site.builtMetrics(data);
         if (poly && data.meta.polyArea > 0) {
           const f = data.meta.w * data.meta.h / data.meta.polyArea, mt = rt.metrics;

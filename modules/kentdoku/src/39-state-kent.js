@@ -10,7 +10,9 @@
 
   const K0 = {
     tab: 'konum',          // sol panel sekmesi: konum · gorunum · aktar
-    view: 'map',           // pafta görünümü: map · plan · model · ozet
+    view: 'tasarim',       // görünüm: map · plan · tasarim · model · ozet (açılışta sınırsız tasarım)
+    bounded: false,        // alan sınırlandırıldı mı: false → sınırsız altlık, mevcut doku gezdikçe yüklenir (80-ctl-kent-stream.js)
+    base3: 'sokak',        // tasarım / 3B altlığı: sokak · uydu · yok
     lat: 41.0256, lon: 28.9741, name: '',
     size: 750, ratio: 1,   // hazır genişlik (m) ve yükseklik/genişlik oranı (sol panel seçimi)
     w: 0, h: 0,            // çerçevenin serbest ölçüsü (m); 0 → size/ratio'dan türetilir. Haritada köşeden boyutlandırınca yazılır

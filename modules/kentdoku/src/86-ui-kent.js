@@ -69,13 +69,16 @@
         res && res.length ? h('ul', { class: 'kent-res' }, res.map((r, i) => h('li', { key: i },
           h('button', { type: 'button', class: 'kent-res-b', onclick: () => c.kentPick(r) }, h('b', {}, r.name), h('span', {}, r.label))))) : null,
         note(k.lat.toFixed(5) + '° K, ' + k.lon.toFixed(5) + '° D', 'mono')), null, 'kloc'),
-      ui.section('Alan', h('div', { class: 'sec-box' },
+      ui.section('Çalışma alanı', h('div', { class: 'sec-box' },
+        ui.segmented({ label: 'Çalışma alanı', wide: true, value: k.bounded ? 'sinirli' : 'sinirsiz', options: [{ v: 'sinirsiz', label: 'Sınırsız', title: 'Çerçeve yok: harita her yöne uzanır, mevcut doku gezdikçe yüklenir' }, { v: 'sinirli', label: 'Sınırlı alan', title: 'Çerçeveyle seçilen alan: pafta, özet ve ölçekli çıktılar' }], onchange: (v) => c.kentBounded(v === 'sinirli') }),
+        ui.fld2('Altlık', ui.segmented({ label: 'Tasarım ve 3B altlığı', wide: true, value: k.base3 || 'sokak', options: [{ v: 'sokak', label: 'Sokak' }, { v: 'uydu', label: 'Uydu' }, { v: 'yok', label: 'Yok' }], onchange: (v) => { c.kentSet({ base3: v }); c.kentBase(v === 'yok' ? 'sokak' : v); if (c.kentDsnCtxDirty) c.kentDsnCtxDirty(); if (c.kent3dBase) c.kent3dBase(v); } })),
+        note(k.bounded ? 'Sınırlı alan: aşağıdaki çerçeveyle seçilen alanın verisi kullanılır; pafta, alan özeti ve ölçekli çıktılar bu alana göredir. Tasarım ve 3B yine sınırsız altlık üzerindedir.' : 'Sınırsız: çerçeve yoktur; harita her yöne uzanır, kaydırdıkça ve yakınlaştırdıkça mevcut binalar parça parça yüklenir (görünüm 3 km\'den genişken yalnızca harita görünür). Pafta ve alan özeti için “Sınırlı alan”a geçin.')), null, 'kmode2'),
+      !k.bounded ? null : ui.section('Alan', h('div', { class: 'sec-box' },
         // haritada köşeden boyutlandırılınca ölçü serbest olur: listede "Serbest" görünür, hazır seçime dönülebilir
         ui.fld2('Genişlik', h('select', { id: 'kent-size', class: 'inp', value: free ? 'free' : String(k.size), onchange: (e) => { if (e.target.value !== 'free') c.kentArea({ size: Number(e.target.value) }); } },
           free ? h('option', { key: 'free', value: 'free' }, poly ? 'Serbest biçim · ' + poly.length + ' köşe' : 'Serbest · ' + nf(d.w) + ' × ' + nf(d.h) + ' m') : null,
           kent.SIZES.map((s) => h('option', { key: s, value: String(s) }, s + ' m')))),
         ui.fld2('Oran', ui.segmented({ label: 'Pafta oranı', wide: true, value: free ? null : k.ratio, options: kent.RATIOS, onchange: (v) => c.kentArea(free ? { size: Math.min(3000, Math.max(100, Math.round(d.w / 10) * 10)), ratio: v } : { ratio: v }) })),
-        ui.fld2('Altlık', ui.segmented({ label: 'Harita altlığı', wide: true, value: k.base, options: [{ v: 'sokak', label: 'Sokak' }, { v: 'uydu', label: 'Uydu' }], onchange: (v) => c.kentBase(v) })),
         note(poly
           ? 'Çizilecek alan: serbest biçim, ' + poly.length + ' köşe (dış kutu ' + nf(d.w) + ' × ' + nf(d.h) + ' m). Haritada köşeleri ayrı ayrı çekin, kenardaki + ile köşe ekleyin, köşeye çift tıklayarak silin. Veri dış kutu olarak indirilip alana göre kesilir.'
           : 'Çizilecek alan: ' + nf(d.w) + ' × ' + nf(d.h) + ' m · ' + nf(d.w * d.h / 10000, 2) + ' ha. Haritada çerçeveyi sürükleyerek taşıyın, köşe ve kenarlarından boyutlandırın; serbest biçim (üçgen, asimetrik) için haritadaki kilidi açın.'),
@@ -195,7 +198,7 @@
 
   /* ---------------- pafta ---------------- */
   K.board = function (state, d) {
-    const k = kent.of(state), c = ctl(), has = !!rt.data, view = k.view;
+    const k = kent.of(state), c = ctl(), stream = !!(rt.data && rt.data.meta.stream), has = !!rt.data && !stream, view = k.view;
     const cls = (id) => 'kent-view kent-' + id + (view === id ? ' on' : '');
     let overlay = null;
     if (k.busy) {
@@ -209,11 +212,11 @@
       h('div', { key: 'kv-map', class: cls('map'), ref: (el) => c.kentMapRef(el) }),
       h('div', { key: 'kv-plan', class: cls('plan'), ref: (el) => { rt.planEl = el; }, onwheel: c.kentWheel, onpointerdown: c.kentDown, onpointermove: c.kentDrag, onpointerup: c.kentUp, onpointercancel: c.kentUp },
         h('div', { class: 'kent-paper', ref: (el) => { rt.paperEl = el; c.kentApplyPZ(); }, html: rt.svg || '' })),
-      h('div', { key: 'kv-model', class: cls('model'), ref: (el) => c.kentModelRef(el) }),
+      h('div', { key: 'kv-model', class: cls('model'), 'data-tool': k.dtool, ref: (el) => c.kentModelRef(el) }),
       h('div', { key: 'kv-ozet', class: cls('ozet') }, view === 'ozet' && has && rt.eng ? ozet(state, k) : null),
       h('div', { key: 'kv-dsn', class: 'kent-view kent-dsn' + (view === 'tasarim' ? ' on' : ''), tabindex: '0', 'aria-label': 'Tasarım çizim alanı', ref: (el) => c.kentDsnRef(el) }),
       view === 'tasarim' && ui.kentDsn ? h('div', { key: 'kv-dsn-ui', class: 'kd-ui' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
-      view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.legend(state)) : null,
+      view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
       ui.kentAi ? h('div', { key: 'kv-ai', class: 'ka-wrap' }, ui.kentAi.panel(state)) : null,
       ui.kentRender ? h('div', { key: 'kv-rn', class: 'ka-wrap' }, ui.kentRender.viewer(state), ui.kentRender.panel(state)) : null,
       overlay);
@@ -227,12 +230,12 @@
     return ui.boardPage(state, d, {
       label: 'Kent dokusu paftası',
       stage: stage,
-      scale: m ? nf(rt.data.buildings.length) + ' bina · ' + m.w + '×' + m.h + ' m' : 'Alan seçilmedi',
+      scale: stream ? 'Sınırsız · ' + nf(rt.data.buildings.length) + ' mevcut bina yüklü' : m ? nf(rt.data.buildings.length) + ' bina · ' + m.w + '×' + m.h + ' m' : 'Alan seçilmedi',
       foot: h('p', { class: 'board-hint' }, hint),
       tools: [
         { k: 'seg', label: 'Görünüm', value: view, options: [{ v: 'map', label: 'Harita' }, { v: 'plan', label: 'Pafta' }, { v: 'tasarim', label: 'Tasarım' }, { v: 'model', label: '3B' }, { v: 'ozet', label: 'Özet' }], onchange: (v) => c.kentView(v) },
         { k: 'sep' },
-        { k: 'btn', label: has ? 'Yeniden oluştur' : 'Paftayı oluştur', icon: 'target', strong: true, onclick: () => c.kentGenerate(), disabled: !!k.busy, title: 'Çerçevedeki alanın verisini indir ve çiz' },
+        { k: 'btn', label: has ? 'Yeniden oluştur' : 'Paftayı oluştur', icon: 'target', strong: true, onclick: () => { if (!k.bounded && c.kentDsnCenter && view !== 'map') { const cc = c.kentDsnCenter(); c.kentSet({ lat: cc.lat, lon: cc.lon }); setTimeout(() => c.kentGenerate(), 0); } else c.kentGenerate(); }, disabled: !!k.busy, title: k.bounded ? 'Çerçevedeki alanın verisini indir ve çiz' : 'Görünümün ortasında, Konum sekmesindeki ölçüde sınırlı bir alan aç: pafta, alan özeti ve ölçekli çıktılar' },
         view === 'plan' ? { k: 'icon', label: 'Sığdır', icon: 'expand', onclick: () => c.kentFit(), disabled: !has, title: 'Paftayı ekrana sığdır' } : null,
         view === 'tasarim' ? { k: 'icon', label: 'Nesnelere sığdır', icon: 'expand', onclick: () => c.kentDsnFit('obj'), title: 'Nesnelere sığdır (F)' } : null,
         view === 'tasarim' ? { k: 'icon', label: 'Bağlama sığdır', icon: 'fit', onclick: () => c.kentDsnFit('scene'), title: 'Bütün bağlam alanına sığdır' } : null,

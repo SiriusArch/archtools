@@ -48,6 +48,18 @@ function gbaFile(name) {
   }
   return gbaFiles.get(name);
 }
+/* GBA satır grubu önbelleği: komşu alanlar aynı satır grubunu yeniden okumaz (en çok 24 grup) */
+const rgCache = new Map();
+function gbaGroup(name, file, metadata, g) {
+  const key = name + ':' + g.start;
+  let p = rgCache.get(key);
+  if (p) { rgCache.delete(key); rgCache.set(key, p); return p; }
+  p = new Promise((res, rej) => parquetRead({ file, metadata, compressors, rowStart: g.start, rowEnd: g.end, columns: ['source', 'height', 'bbox', 'geometry'], rowFormat: 'object', onComplete: res }).catch(rej));
+  p.catch(() => rgCache.delete(key));
+  rgCache.set(key, p);
+  while (rgCache.size > 12) rgCache.delete(rgCache.keys().next().value);
+  return p;
+}
 async function loadGBA(west, south, east, north) {
   const names = new Set();
   for (const lo of [west, east]) for (const la of [south, north]) names.add(gbaTileName(lo, la));
@@ -59,14 +71,10 @@ async function loadGBA(west, south, east, north) {
       if (!s.xmin || s.xmin.min_value == null) return true;
       return s.xmin.min_value < east && s.xmax.max_value > west && s.ymin.min_value < north && s.ymax.max_value > south;
     });
-    await Promise.all(hitsRG.map(g => parquetRead({
-      file, metadata, compressors, rowStart: g.start, rowEnd: g.end,
-      columns: ['source', 'height', 'bbox', 'geometry'], rowFormat: 'object',
-      onComplete: rows => {
-        for (const r of rows) {
-          const b = r.bbox;
-          if (b && b.xmin < east && b.xmax > west && b.ymin < north && b.ymax > south && r.geometry && r.geometry.coordinates) out.push(r);
-        }
+    await Promise.all(hitsRG.map(g => gbaGroup(name, file, metadata, g).then(rows => {
+      for (const r of rows) {
+        const b = r.bbox;
+        if (b && b.xmin < east && b.xmax > west && b.ymin < north && b.ymax > south && r.geometry && r.geometry.coordinates) out.push(r);
       }
     })));
   }));
@@ -89,6 +97,40 @@ export function getRelease() {
 }
 
 const archives = {};
+/* vektör karo önbelleği: komşu alanlar (parça parça yükleme) aynı z14 karoyu yeniden indirmez.
+   Ayrıştırılmış VectorTile salt okunur kullanılır; en çok TILE_MAX karo tutulur (en eski atılır). */
+const TILE_MAX = 160;
+const featCache = new WeakMap(); // VectorTile → { katman: [{ p, g, i, bb }] }
+function geoBB(g) {
+  let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+  const walk = (x) => { if (typeof x[0] === 'number') { if (x[0] < a) a = x[0]; if (x[0] > c) c = x[0]; if (x[1] < b) b = x[1]; if (x[1] > d) d = x[1]; } else for (const y of x) walk(y); };
+  walk(g.coordinates);
+  return [a, b, c, d];
+}
+function tileFeatures(t, layerName) {
+  let m = featCache.get(t.vt);
+  if (!m) { m = {}; featCache.set(t.vt, m); }
+  if (m[layerName]) return m[layerName];
+  const L = t.vt.layers[layerName], out = [];
+  if (L) for (let i = 0; i < L.length; i++) {
+    const f = L.feature(i);
+    let g;
+    try { g = f.toGeoJSON(t.x, t.y, t.z).geometry; } catch (e) { continue; }
+    if (g && g.coordinates) out.push({ p: f.properties, g, i, bb: geoBB(g) });
+  }
+  return (m[layerName] = out);
+}
+const tileCache = new Map();
+function tileVT(theme, z, x, y) {
+  const key = theme + '/' + z + '/' + x + '/' + y;
+  let p = tileCache.get(key);
+  if (p) { tileCache.delete(key); tileCache.set(key, p); return p; }
+  p = archive(theme).then(a => a.getZxy(z, x, y)).then(r => (r && r.data ? new VectorTile(new Pbf(new Uint8Array(r.data))) : null));
+  p.catch(() => tileCache.delete(key));
+  tileCache.set(key, p);
+  while (tileCache.size > TILE_MAX) tileCache.delete(tileCache.keys().next().value);
+  return p;
+}
 async function archive(theme) {
   const rel = await getRelease();
   if (!archives[theme]) archives[theme] = new PMTiles(`https://tiles.overturemaps.org/${rel}/${theme}.pmtiles`);
@@ -205,9 +247,7 @@ export async function loadArea({ lat, lon, w, h }, onProgress = () => {}) {
   onProgress(0);
   const tiles = await Promise.all(jobs.map(async j => {
     try {
-      const a = await archive(j.theme);
-      const r = await a.getZxy(j.z, j.x, j.y);
-      j.vt = r && r.data ? new VectorTile(new Pbf(new Uint8Array(r.data))) : null;
+      j.vt = await tileVT(j.theme, j.z, j.x, j.y);
     } catch (e) { j.vt = null; j.err = e; }
     onProgress(++done);
     return j;
@@ -236,14 +276,12 @@ export async function loadArea({ lat, lon, w, h }, onProgress = () => {}) {
     // karo sınırı: tampon bölgedeki çift çizgileri önlemek için
     const tl = proj([x2lon(t.x, t.z), y2lat(t.y, t.z)]), br = proj([x2lon(t.x + 1, t.z), y2lat(t.y + 1, t.z)]);
     const lineRect = [Math.max(rect[0], tl[0]), Math.max(rect[1], br[1]), Math.min(rect[2], br[0]), Math.min(rect[3], tl[1])];
+    // karo katmanının GeoJSON'a çevrilmiş özellikleri karo başına bir kez hesaplanır; alanın dışındakiler atlanır
     const each = (layerName, fn) => {
-      const L = t.vt.layers[layerName];
-      if (!L) return;
-      for (let i = 0; i < L.length; i++) {
-        const f = L.feature(i);
-        let g;
-        try { g = f.toGeoJSON(t.x, t.y, t.z).geometry; } catch (e) { continue; }
-        if (g) fn(f.properties, g, i);
+      for (const f of tileFeatures(t, layerName)) {
+        const b = f.bb;
+        if (b[0] > east || b[2] < west || b[1] > north || b[3] < south) continue;
+        fn(f.p, f.g, f.i);
       }
     };
 
