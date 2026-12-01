@@ -1,5 +1,5 @@
 window.App = window.App || {};
-window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.5LFVJN6X.js"}};
+window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.2UDX55SN.js"}};
 /* ==========================================================================
    00-core.js — ortak yardımcılar, mini sanal-DOM (h/patch), store
    Tüm modüller window.App altında toplanır; mantık katmanları (lib/*) arayüzden
@@ -8314,6 +8314,1180 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 })();
 
 /* ==========================================================================
+   38-lib-b-cost.js — Maliyet ve Fizibilite motoru  ·  App.cost
+   Bina tasarım özeti + kullanıcının fiyat varsayımları → metraj (BoQ), toplam maliyet, satış geliri,
+   kâr, başabaş, kalıntı arsa değeri, duyarlılık, nakit akışı (fonlama, NPV, IRR) ve CANLI FORMÜLLÜ Excel kitabı.
+   DOM yok; yalnız App.xlsx (toWorkbook içinde, çağrı anında) kullanılır.
+
+   DÜRÜSTLÜK KURALI: archtools gerçek birim fiyatları bilmez. Buradaki tüm varsayılan fiyatlar
+   "ÖRNEK / ILLUSTRATIVE" değerlerdir; kullanıcı MUTLAKA kendi değerleriyle değiştirmelidir
+   (Çevre, Şehircilik ve İklim Değişikliği Bakanlığı yıllık yapı yaklaşık birim maliyetleri tebliği,
+   yerel piyasa teklifleri vb.). Çıktılar değerleme ya da yatırım tavsiyesi değildir.
+
+   Model özeti (ay 0 = arsa alımı + proje/ruhsat; ay 1..M inşaat; M+1..M+6 satış kuyruğu):
+   - Yapım gideri (BoQ + danışmanlık + genel gider + beklenmedik) lojistik S-eğrisiyle M aya yayılır.
+   - Pazarlama, satış gelirinin aynı ay payı kadardır. Satışlar nakit tahsil edilir (taksit/kredi planı modellenmez).
+   - Finansman: önce özkaynak (maliyetin `equity` payı), sonra kredi; net girişler önce krediyi kapatır;
+     faiz aylık, ortalama çekili bakiye üzerinden işler ve bakiyeye eklenir (kapitalize). Finans gideri = toplam faiz.
+   - Toplam = yapım + dolaylı + arsa + tapu harcı + finansman;  kâr = net gelir − toplam.
+   ========================================================================== */
+(function () {
+  const App = (window.App = window.App || {});
+  const C = (App.cost = {});
+  C.version = '1.0';
+
+  C.DISCLAIMER = 'Bu bir ön fizibilite hesabıdır; girilen varsayımlara bağlıdır, yatırım ya da değerleme tavsiyesi değildir.';
+  C.disclaimer = C.DISCLAIMER;
+  C.ILLUSTRATIVE_LABEL = 'ÖRNEK / ILLUSTRATIVE — kendi değerlerinizle değiştirin';
+  const NOTE_BASE = 'ÖRNEK fiyat; Bakanlığın yıllık yaklaşık birim maliyetleri tebliği ve yerel piyasa teklifleriyle değiştirin.';
+
+  const GROUPS = { kaba: 'Kaba yapı', ince: 'İnce işler', tesisat: 'Tesisat ve asansör', dis: 'Dış işler ve ek kalemler' };
+  C.GROUPS = GROUPS;
+
+  /* ---------------- BoQ sınıfları ---------------- */
+  // basis: miktarın hangi tasarım büyüklüğünden geldiği (qtyOf içinde çözülür)
+  const CLASSES = [
+    { id: 'kazi-iksa-temel', poz: 'M.01', label: 'Kazı, iksa ve temel', unit: 'm²', qtyBasis: 'bodrum + taban oturumu', price: 3000, group: 'kaba', note: 'Bodrum alanı + zemin kat taban alanı üzerinden. ' + NOTE_BASE },
+    { id: 'kaba-insaat', poz: 'M.02', label: 'Kaba inşaat (betonarme)', unit: 'm²', qtyBasis: 'toplam brüt inşaat (zemin üstü + bodrum)', price: 7000, group: 'kaba', note: 'Kolon, kiriş, döşeme, perde. ' + NOTE_BASE },
+    { id: 'duvar-siva', poz: 'M.03', label: 'Duvar ve sıva', unit: 'm²', qtyBasis: 'zemin üstü brüt alan', price: 1500, group: 'kaba', note: 'Dolgu duvar, sıva, şap. ' + NOTE_BASE },
+    { id: 'cati-yalitim', poz: 'M.04', label: 'Çatı ve yalıtım', unit: 'm²', qtyBasis: 'çatı alanı (= taban oturumu)', price: 2200, group: 'kaba', note: 'Çatı örtüsü, su ve ısı yalıtımı. ' + NOTE_BASE },
+    { id: 'cephe', poz: 'M.05', label: 'Cephe', unit: 'm²', qtyBasis: 'cephe alanı (çevre × yükseklik, tahmini)', price: 3500, group: 'ince', note: 'Dış kaplama ve ısı yalıtım sistemi. ' + NOTE_BASE },
+    { id: 'ince-isler', poz: 'M.06', label: 'İnce işler (zemin, boya, doğrama, mutfak/banyo)', unit: 'm²', qtyBasis: 'zemin üstü brüt alan', price: 5000, group: 'ince', note: 'Seçilen kalite ön ayarıyla çarpılır. ' + NOTE_BASE },
+    { id: 'mekanik', poz: 'M.07', label: 'Mekanik tesisat (ısıtma, sıhhi tesisat)', unit: 'm²', qtyBasis: 'zemin üstü brüt alan', price: 2400, group: 'tesisat', note: NOTE_BASE },
+    { id: 'elektrik', poz: 'M.08', label: 'Elektrik ve zayıf akım', unit: 'm²', qtyBasis: 'zemin üstü brüt alan', price: 1700, group: 'tesisat', note: NOTE_BASE },
+    { id: 'asansor', poz: 'M.09', label: 'Asansör', unit: 'durak', qtyBasis: 'asansör sayısı × durak sayısı', price: 250000, group: 'tesisat', note: 'Asansör sayısı daire sayısından tahmin edilir (4+ katta). ' + NOTE_BASE },
+    { id: 'cevre-duzenleme', poz: 'M.10', label: 'Çevre düzenleme', unit: 'm²-açık', qtyBasis: 'açık alan (parsel − taban oturumu)', price: 2500, group: 'dis', note: 'Peyzaj, sert zemin, çevre duvarı, aydınlatma. ' + NOTE_BASE },
+    { id: 'bodrum-otopark', poz: 'M.11', label: 'Bodrum otopark ek maliyeti', unit: 'm²', qtyBasis: 'bodrum alanı', price: 2500, group: 'dis', note: 'Rampa, havalandırma, yangın söndürme, su yalıtımı farkı. ' + NOTE_BASE },
+    { id: 'ortak-alan', poz: 'M.12', label: 'Ortak alan ve lobi', unit: 'm²', qtyBasis: 'ortak alan (zemin üstü brüt − daire brüt − ticari)', price: 2500, group: 'ince', note: 'Lobi, koridor, merdiven kaplama ve aydınlatma farkı. ' + NOTE_BASE },
+  ];
+  C.CLASSES = CLASSES;
+  const CLS = {};
+  CLASSES.forEach(function (c) { CLS[c.id] = c; });
+
+  C.PRESETS = [
+    { id: 'ekonomik', label: 'Ekonomik (örnek)', mult: 0.8 },
+    { id: 'orta', label: 'Orta (örnek)', mult: 1 },
+    { id: 'luks', label: 'Lüks (örnek)', mult: 1.5 },
+  ];
+  const PRE = {};
+  C.PRESETS.forEach(function (p) { PRE[p.id] = p; });
+
+  // varsayımlardaki sabitler (clamp ve Excel aynı değerleri kullanır)
+  C.SOFT_DEFS = [
+    { id: 'proje', label: 'Proje ve mühendislik', base: 'hard', timing: 'ay0' },
+    { id: 'ruhsat', label: 'Ruhsat, harç ve katkı payları', base: 'hard', timing: 'ay0' },
+    { id: 'danisma', label: 'Danışmanlık ve denetim', base: 'hard', timing: 'yapim' },
+    { id: 'pazarlama', label: 'Pazarlama ve satış', base: 'revenue', timing: 'satis' },
+    { id: 'genel', label: 'Genel yönetim giderleri', base: 'hard', timing: 'yapim' },
+    { id: 'beklenmedik', label: 'Beklenmedik giderler', base: 'hard', timing: 'yapim' },
+  ];
+  const SOFT_DEF = {};
+  C.SOFT_DEFS.forEach(function (s) { SOFT_DEF[s.id] = s; });
+  const TAIL = 6; // tamamlanma sonrası satış kuyruğu (ay)
+
+  /* ---------------- yardımcılar ---------------- */
+  const fin = function (v, d) { v = Number(v); return isFinite(v) ? v : (d == null ? 0 : d); };
+  const pos = function (v, d) { v = Number(v); return isFinite(v) && v > 0 ? v : (d == null ? 0 : d); };
+  const clampN = function (v, lo, hi, d) { v = Number(v); if (v === null || !isFinite(v)) v = d; return Math.max(lo, Math.min(hi, v)); };
+  const isObj = function (o) { return o && typeof o === 'object' && !Array.isArray(o); };
+  const r0 = function (v) { return isFinite(v) ? Math.round(v) : 0; };
+  const r4 = function (v) { return isFinite(v) ? Math.round(v * 1e4) / 1e4 : 0; };
+  const clone = function (o) { return JSON.parse(JSON.stringify(o)); };
+  function typeOrder(a, b) { const x = parseFloat(a), y = parseFloat(b); if (isFinite(x) && isFinite(y) && x !== y) return x - y; return a < b ? -1 : a > b ? 1 : 0; }
+
+  /* ---------------- varsayılan varsayımlar ---------------- */
+  C.defaults = function () {
+    return {
+      currency: 'TL',
+      preset: 'orta',
+      prices: {},
+      soft: { proje: 0.04, ruhsat: 0.012, danisma: 0.015, pazarlama: 0.03, genel: 0.04, beklenmedik: 0.05 },
+      land: { cost: 0, tapuHarc: 0.04 },
+      sales: { price: {}, base: 55000, ground: 1.0, floorPremium: 0.01, commercialPrice: null, parkingPrice: 600000, parkingShare: 1, vat: 0.20, vatMode: 'net', efficiencyNet: 1 },
+      finance: { rate: 0.45, equity: 0.4, months: 24, salesStart: 6, presale: 0.35, disc: 0.4 },
+      targetMargin: 0.2,
+    };
+  };
+  const DEF = C.defaults();
+
+  // aralık ve tür denetimi; bilinmeyen fiyat kimliklerini atar; eksikleri varsayılanla doldurur
+  C.clamp = function (a) {
+    const o = C.defaults();
+    a = isObj(a) ? a : {};
+    const cur = String(a.currency == null ? 'TL' : a.currency).trim().slice(0, 8);
+    o.currency = cur || 'TL';
+    o.preset = PRE[a.preset] ? a.preset : 'orta';
+    if (isObj(a.prices)) Object.keys(a.prices).forEach(function (k) {
+      const v = a.prices[k];
+      if (CLS[k] && v !== null && v !== '' && isFinite(Number(v)) && Number(v) >= 0) o.prices[k] = Number(v);
+    });
+    const s = isObj(a.soft) ? a.soft : {};
+    Object.keys(DEF.soft).forEach(function (k) { o.soft[k] = clampN(s[k], 0, 0.5, DEF.soft[k]); });
+    const l = isObj(a.land) ? a.land : {};
+    o.land.cost = clampN(l.cost, 0, 1e13, 0);
+    o.land.tapuHarc = clampN(l.tapuHarc, 0, 0.2, DEF.land.tapuHarc);
+    const sa = isObj(a.sales) ? a.sales : {};
+    const S = o.sales;
+    if (isObj(sa.price)) Object.keys(sa.price).forEach(function (k) {
+      const v = sa.price[k];
+      if (v !== null && v !== '' && isFinite(Number(v)) && Number(v) >= 0) S.price[String(k)] = Number(v);
+    });
+    S.base = clampN(sa.base, 0, 1e8, DEF.sales.base);
+    S.ground = clampN(sa.ground, 0.3, 3, DEF.sales.ground);
+    S.floorPremium = clampN(sa.floorPremium, 0, 0.1, DEF.sales.floorPremium);
+    S.commercialPrice = sa.commercialPrice === null || sa.commercialPrice === undefined || sa.commercialPrice === '' || !isFinite(Number(sa.commercialPrice)) || Number(sa.commercialPrice) < 0 ? null : Number(sa.commercialPrice);
+    S.parkingPrice = clampN(sa.parkingPrice, 0, 1e9, DEF.sales.parkingPrice);
+    S.parkingShare = clampN(sa.parkingShare, 0, 1, DEF.sales.parkingShare);
+    S.vat = clampN(sa.vat, 0, 0.5, DEF.sales.vat);
+    S.vatMode = sa.vatMode === 'gross' ? 'gross' : 'net';
+    S.efficiencyNet = clampN(sa.efficiencyNet, 0.3, 1.5, DEF.sales.efficiencyNet);
+    const f = isObj(a.finance) ? a.finance : {};
+    const F = o.finance;
+    F.rate = clampN(f.rate, 0, 3, DEF.finance.rate);
+    F.equity = clampN(f.equity, 0, 1, DEF.finance.equity);
+    F.months = Math.round(clampN(f.months, 3, 120, DEF.finance.months));
+    F.salesStart = Math.round(clampN(f.salesStart, 0, F.months, DEF.finance.salesStart));
+    F.presale = clampN(f.presale, 0, 1, DEF.finance.presale);
+    F.disc = clampN(f.disc, 0, 3, DEF.finance.disc);
+    o.targetMargin = clampN(a.targetMargin, 0, 0.9, DEF.targetMargin);
+    return o;
+  };
+
+  // etkin birim fiyat: kullanıcı değeri varsa aynen; yoksa örnek fiyat × (ince/tesisat için) ön ayar çarpanı
+  function uprice(id, a) {
+    const c = CLS[id];
+    if (!c) return 0;
+    if (a.prices[id] != null) return a.prices[id];
+    const m = c.group === 'ince' || c.group === 'tesisat' ? PRE[a.preset].mult : 1;
+    return c.price * m;
+  }
+  C.unitPrice = function (id, a) { return uprice(id, C.clamp(a)); };
+
+  /* ---------------- tasarımdan özet ---------------- */
+  // alt: bina üretecinin alternatifi; im: imar sonucu (isteğe bağlı); eksik alanlara toleranslı, asla fırlatmaz
+  C.fromDesign = function (alt, im, parcelArea) {
+    alt = isObj(alt) ? alt : {};
+    im = isObj(im) ? im : {};
+    const plan = isObj(alt.plan) ? alt.plan : {};
+    const pa = isObj(plan.areas) ? plan.areas : {};
+    const bs = isObj(alt.basement) ? alt.basement : {};
+    const stack = Array.isArray(alt.stack) ? alt.stack : [];
+    const ut = isObj(alt.unitTotals) ? alt.unitTotals : {};
+    const stackGross = stack.reduce(function (t, s) { return t + pos(s && s.gross, 0); }, 0);
+
+    let floors = Math.round(pos(alt.floors, 0)) || stack.length || Math.round(pos(im.floors, 0));
+    const footprint = pos(alt.footprint, 0) || pos(im.footprint, 0);
+    let built = pos(alt.built, 0) || stackGross || pos(im.built, 0) || footprint * floors;
+    if (!floors && footprint > 0 && built > 0) floors = Math.max(1, Math.round(built / footprint));
+    const height = pos(alt.height, 0) || pos(im.height, 0) || floors * 3;
+    const A = pos(parcelArea, 0) || pos(im.parcelArea, 0) || pos(alt.parcelArea, 0);
+
+    // daire sayıları
+    const byType = {};
+    if (isObj(ut.byType)) Object.keys(ut.byType).forEach(function (k) { const n = fin(ut.byType[k], 0); if (n > 0) byType[k] = Math.round(n); });
+    let total = Math.round(pos(ut.total, 0)) || Object.keys(byType).reduce(function (t, k) { return t + byType[k]; }, 0);
+    if (!total) total = Math.round(pos(im.units, 0));
+    let grossSum = pos(ut.grossSum, 0) || pos(pa.unitsGross, 0);
+    const unitList = Array.isArray(plan.units) ? plan.units : [];
+    // tür başına ortalama brüt alan (plan.units'ten), toplam brüt ile uyumlu ölçeklenir
+    const acc = {};
+    unitList.forEach(function (u) {
+      if (!u || u.type == null) return;
+      const ar = pos(u.area, 0);
+      if (!ar) return;
+      const e = (acc[u.type] = acc[u.type] || { s: 0, n: 0 });
+      e.s += ar; e.n++;
+    });
+    const unitAreas = {};
+    Object.keys(acc).forEach(function (k) { unitAreas[k] = acc[k].s / acc[k].n; });
+    const types = Object.keys(byType);
+    const avgGross = pos(ut.avgGross, 0) || (total > 0 && grossSum > 0 ? grossSum / total : 0);
+    if (!grossSum && types.length && types.every(function (k) { return unitAreas[k]; })) grossSum = types.reduce(function (t, k) { return t + byType[k] * unitAreas[k]; }, 0);
+    if (!grossSum && total > 0 && pos(pa.gross, 0) && pos(pa.efficiency, 0)) grossSum = pos(pa.gross, 0) * Math.min(1, pos(pa.efficiency, 0));
+    if (!grossSum && built > 0 && total > 0) grossSum = built * 0.8;
+    const typeSum = types.reduce(function (t, k) { return t + byType[k] * (unitAreas[k] || avgGross || (total > 0 ? grossSum / total : 0)); }, 0);
+    const scale = typeSum > 0 && grossSum > 0 && Object.keys(unitAreas).length ? grossSum / typeSum : 1;
+    types.forEach(function (k) {
+      const base = unitAreas[k] ? unitAreas[k] * scale : (avgGross || (total > 0 ? grossSum / total : 0));
+      unitAreas[k] = Math.round(base * 100) / 100;
+    });
+    Object.keys(unitAreas).forEach(function (k) { if (!byType[k]) delete unitAreas[k]; });
+    const netSum = pos(ut.netSum, 0) || 0;
+
+    // bodrum, otopark
+    const bFloors = Math.max(0, Math.round(fin(bs.floors, 0)));
+    const basementArea = bFloors * pos(bs.areaEach, 0) || pos(bs.total, 0) || pos(alt.basementArea, 0);
+    const parkingCap = Math.max(0, Math.round(fin(bs.capacity, fin(im.carsCapacity, 0))));
+    const parkingNeed = Math.max(0, Math.round(fin(bs.need, fin(im.cars, fin(im.carsNeed, 0)))));
+
+    // zemin ticari: yığındaki ticari/ofis katlarının brüt alanı
+    let com = pos(alt.groundCommercialArea, 0);
+    if (!com) stack.forEach(function (s) { if (s && /ticari|commercial|d[uü]kk[aâ]n|ofis|retail|shop/i.test(String(s.kind || ''))) com += pos(s.gross, 0); });
+
+    const perimeter = pos(alt.perimeter, 0) || pos(plan.perimeter, 0) || (footprint > 0 ? 4.6 * Math.sqrt(footprint) : 0);
+    return {
+      parcelArea: Math.round(A * 100) / 100,
+      built: Math.round(built * 100) / 100,
+      basementArea: Math.round(basementArea * 100) / 100,
+      floors: floors,
+      height: Math.round(height * 100) / 100,
+      footprint: Math.round(footprint * 100) / 100,
+      unitTotals: { total: total, byType: byType, grossSum: Math.round(grossSum * 100) / 100, netSum: Math.round(netSum * 100) / 100, avgGross: Math.round((avgGross || (total > 0 ? grossSum / total : 0)) * 100) / 100 },
+      unitAreas: unitAreas,
+      groundCommercialArea: Math.round(com * 100) / 100,
+      parkingCap: parkingCap,
+      parkingNeed: parkingNeed,
+      openArea: Math.round(Math.max(0, A - footprint) * 100) / 100,
+      perimeter: Math.round(perimeter * 100) / 100,
+      facadeArea: Math.round(pos(alt.facadeArea, 0) || perimeter * height),
+    };
+  };
+
+  /* ---------------- tasarımı normalleştir ---------------- */
+  function normD(d) {
+    d = isObj(d) ? d : {};
+    const ut = isObj(d.unitTotals) ? d.unitTotals : {};
+    const n = {};
+    n.parcelArea = pos(d.parcelArea, 0);
+    n.footprint = pos(d.footprint, 0);
+    n.floors = Math.round(pos(d.floors, 0));
+    n.built = pos(d.built, 0) || n.footprint * n.floors;
+    if (!n.floors && n.footprint > 0 && n.built > 0) n.floors = Math.max(1, Math.round(n.built / n.footprint));
+    if (!n.footprint && n.floors > 0 && n.built > 0) n.footprint = n.built / n.floors;
+    n.height = pos(d.height, 0) || n.floors * 3;
+    n.basementArea = pos(d.basementArea, 0);
+    n.commercial = Math.min(pos(d.groundCommercialArea, 0), n.built);
+    n.parkingCap = Math.max(0, Math.round(fin(d.parkingCap, 0)));
+    n.parkingNeed = Math.max(0, Math.round(fin(d.parkingNeed, 0)));
+    n.openArea = d.openArea != null && isFinite(Number(d.openArea)) ? Math.max(0, Number(d.openArea)) : Math.max(0, n.parcelArea - n.footprint);
+    n.perimeter = pos(d.perimeter, 0) || (n.footprint > 0 ? 4.6 * Math.sqrt(n.footprint) : 0);
+    n.facade = pos(d.facadeArea, 0) || n.perimeter * n.height;
+    n.byType = {};
+    if (isObj(ut.byType)) Object.keys(ut.byType).forEach(function (k) { const c = Math.round(fin(ut.byType[k], 0)); if (c > 0) n.byType[k] = c; });
+    n.units = Math.round(pos(ut.total, 0)) || Object.keys(n.byType).reduce(function (t, k) { return t + n.byType[k]; }, 0);
+    n.grossSum = pos(ut.grossSum, 0);
+    n.avgGross = pos(ut.avgGross, 0) || (n.units > 0 && n.grossSum > 0 ? n.grossSum / n.units : 0);
+    n.unitArea = {};
+    const ua = isObj(d.unitAreas) ? d.unitAreas : {};
+    Object.keys(n.byType).forEach(function (k) {
+      n.unitArea[k] = pos(ua[k], 0) || n.avgGross || (n.units > 0 && n.grossSum > 0 ? n.grossSum / n.units : 0);
+    });
+    // yalnız toplam sayı verilmişse tek satır
+    if (!Object.keys(n.byType).length && n.units > 0) {
+      n.byType = { 'Daire': n.units };
+      n.unitArea['Daire'] = n.avgGross || (n.grossSum > 0 ? n.grossSum / n.units : 0);
+    }
+    const typeGross = Object.keys(n.byType).reduce(function (t, k) { return t + n.byType[k] * n.unitArea[k]; }, 0);
+    n.unitsGross = typeGross > 0 ? typeGross : n.grossSum;
+    n.common = n.unitsGross > 0 ? Math.max(0, n.built - n.unitsGross - n.commercial) : 0;
+    // asansör: 4+ katta, ~40 daireye bir; durak = kat + (bodrum varsa 1)
+    n.lifts = n.floors >= 4 ? Math.max(1, Math.ceil((n.units || (n.built * 0.8 / 100)) / 40)) : 0;
+    n.stops = n.floors + (n.basementArea > 0 ? 1 : 0);
+    return n;
+  }
+
+  /* ---------------- metraj (BoQ) ---------------- */
+  function qtyOf(id, n) {
+    switch (id) {
+      case 'kazi-iksa-temel': return { q: n.basementArea + n.footprint, t: 'bodrum ' + Math.round(n.basementArea) + ' + taban ' + Math.round(n.footprint) + ' m²' };
+      case 'kaba-insaat': return { q: n.built + n.basementArea, t: 'zemin üstü ' + Math.round(n.built) + ' + bodrum ' + Math.round(n.basementArea) + ' m²' };
+      case 'duvar-siva': case 'ince-isler': case 'mekanik': case 'elektrik': return { q: n.built, t: 'zemin üstü brüt ' + Math.round(n.built) + ' m²' };
+      case 'cati-yalitim': return { q: n.footprint, t: 'taban oturumu ' + Math.round(n.footprint) + ' m²' };
+      case 'cephe': return { q: n.facade, t: 'çevre ' + Math.round(n.perimeter) + ' m × yükseklik ' + Math.round(n.height * 10) / 10 + ' m (tahmini)' };
+      case 'asansor': return { q: n.lifts * n.stops, t: n.lifts + ' asansör × ' + n.stops + ' durak' };
+      case 'cevre-duzenleme': return { q: n.openArea, t: 'açık alan ' + Math.round(n.openArea) + ' m²' };
+      case 'bodrum-otopark': return { q: n.basementArea, t: 'bodrum ' + Math.round(n.basementArea) + ' m²' };
+      case 'ortak-alan': return { q: n.common, t: 'ortak alan ' + Math.round(n.common) + ' m²' };
+    }
+    return { q: 0, t: '' };
+  }
+
+  function makeBoq(n, a, costMult) {
+    const out = [];
+    CLASSES.forEach(function (c) {
+      const qq = qtyOf(c.id, n);
+      const price = uprice(c.id, a) * costMult;
+      const qty = Math.round(qq.q * 100) / 100;
+      out.push({ id: c.id, poz: c.poz, label: c.label, group: c.group, unit: c.unit, qty: qty, price: price, amount: qty * price, qtyBasis: c.qtyBasis, qtyNote: qq.t, note: c.note });
+    });
+    return out;
+  }
+
+  /* ---------------- gelir ---------------- */
+  // zemin üstü konut katlarının ortalama fiyat çarpanı: zemin kat → ground, diğerleri 1 + prim × (kat − 1)
+  function floorFactors(n, S) {
+    const hasCom = n.commercial > 0 && n.floors > 1;
+    const fr = Math.max(1, n.floors - (hasCom ? 1 : 0));
+    const list = [];
+    for (let i = 1; i <= fr; i++) {
+      const f = i + (hasCom ? 1 : 0);
+      list.push({ floor: f, factor: f === 1 ? S.ground : 1 + S.floorPremium * (f - 1) });
+    }
+    const avg = list.reduce(function (t, x) { return t + x.factor; }, 0) / list.length;
+    return { list: list, avg: avg };
+  }
+
+  function makeRevenue(n, a, priceMult) {
+    const S = a.sales;
+    const ff = floorFactors(n, S);
+    const rows = [];
+    let resArea = 0, resAmt = 0;
+    Object.keys(n.byType).sort(typeOrder).forEach(function (t) {
+      const count = n.byType[t];
+      const area = count * n.unitArea[t] * S.efficiencyNet;
+      const base = S.price[t] != null ? S.price[t] : S.base;
+      const price = base * ff.avg * priceMult;
+      rows.push({ type: t, count: count, unitGross: n.unitArea[t], area: area, basePrice: base, price: price, amount: area * price });
+      resArea += area; resAmt += area * price;
+    });
+    const comPrice = (S.commercialPrice != null ? S.commercialPrice : S.base) * priceMult;
+    const commercial = n.commercial * comPrice;
+    const stalls = Math.round(n.parkingCap * S.parkingShare);
+    const parking = stalls * S.parkingPrice * priceMult;
+    const gross = resAmt + commercial + parking;
+    const vat = S.vatMode === 'net' ? gross - gross / (1 + S.vat) : 0;
+    return {
+      rows: rows, commercial: commercial, commercialArea: n.commercial, commercialPrice: comPrice, parking: parking, stalls: stalls,
+      gross: gross, vat: vat, net: gross - vat, sellable: resArea + n.commercial, resArea: resArea, floorFactor: ff.avg, floorFactors: ff.list,
+    };
+  }
+
+  /* ---------------- nakit akışı ---------------- */
+  C.SCURVE_K = 6; // lojistik S-eğrisi dikliği
+  const sig = function (z) { return 1 / (1 + Math.exp(-z)); };
+  function scurveF(x, k) {
+    const lo = sig(-k / 2), hi = sig(k / 2);
+    return (sig(k * (x - 0.5)) - lo) / (hi - lo);
+  }
+  const monthly = function (annual) { return Math.pow(1 + annual, 1 / 12) - 1; };
+
+  // periyodik net akış serisi için NPV (t=0 iskontosuz)
+  C.npv = function (rate, flows) {
+    let s = 0;
+    for (let t = 0; t < flows.length; t++) s += fin(flows[t], 0) / Math.pow(1 + rate, t);
+    return s;
+  };
+  // periyodik IRR (ör. aylık); işaret değişimi yoksa null. Alttan taranıp ilk kök ikiye bölmeyle bulunur.
+  C.irr = function (flows) {
+    if (!Array.isArray(flows)) return null;
+    let pos_ = false, neg_ = false;
+    flows.forEach(function (v) { v = fin(v, 0); if (v > 0) pos_ = true; if (v < 0) neg_ = true; });
+    if (!pos_ || !neg_) return null;
+    const f = function (r) { return C.npv(r, flows); };
+    let lo = -0.95, flo = f(lo);
+    const grid = [];
+    for (let r = -0.95; r <= 5; r += 0.01) grid.push(Math.round(r * 1e4) / 1e4);
+    for (let i = 1; i < grid.length; i++) {
+      const hi = grid[i], fhi = f(hi);
+      if (isFinite(flo) && isFinite(fhi) && (flo === 0 || flo * fhi < 0)) {
+        let a = lo, b = hi, fa = flo;
+        if (flo === 0) return a;
+        for (let k = 0; k < 100; k++) {
+          const m = (a + b) / 2, fm = f(m);
+          if (fa * fm <= 0) b = m; else { a = m; fa = fm; }
+        }
+        return (a + b) / 2;
+      }
+      lo = hi; flo = fhi;
+    }
+    return null;
+  };
+
+  // P: { M, salesStart, presale, rate, equity, disc, month0, constr, netRev, mktRate }
+  function cashflow(P) {
+    const M = P.M, T = M + TAIL;
+    const L3 = Math.round(M / 3);
+    const pEff = M > P.salesStart ? P.presale : 0;
+    const nPre = M - P.salesStart, remStart = M - L3 + 1, nRem = T - remStart + 1;
+    const rm = monthly(P.rate);
+    const mkt = P.mktRate * P.netRev;
+    const preFin = P.month0 + P.constr + mkt;
+    const E = P.equity * preFin;
+
+    const cash = { months: [], salesShare: [], buildShare: [], cost: [], revenue: [], net: [], cum: [], interest: [], debt: [], equityIn: [], cumLev: [] };
+    let eqLeft = E, cashBal = 0, debt = 0, cum = 0, cumLev = 0, interestSum = 0, peakDebt = 0, eqUsed = 0;
+    for (let t = 0; t <= T; t++) {
+      const ss = (t > P.salesStart && t <= M && nPre > 0 ? pEff / nPre : 0) + (t >= remStart && t <= T ? (1 - pEff) / nRem : 0);
+      const cs = t >= 1 && t <= M ? scurveF(t / M, C.SCURVE_K) - scurveF((t - 1) / M, C.SCURVE_K) : 0;
+      const rev = P.netRev * ss;
+      const cost = (t === 0 ? P.month0 : 0) + P.constr * cs + P.mktRate * rev;
+      const net = rev - cost;
+      const need = Math.max(0, -net), inflow = Math.max(0, net);
+      const useCash = Math.min(cashBal, need);
+      const useEq = Math.min(eqLeft, need - useCash);
+      const draw = need - useCash - useEq;
+      const repay = Math.min(debt, inflow);
+      const interest = rm * (debt + (draw - repay) / 2);
+      const debtClose = debt + draw - repay + interest;
+      cashBal = cashBal - useCash + (inflow - repay);
+      eqLeft -= useEq; eqUsed += useEq;
+      debt = debtClose; interestSum += interest;
+      if (debt > peakDebt) peakDebt = debt;
+      cum += net; cumLev += net - interest;
+      cash.months.push(t); cash.salesShare.push(ss); cash.buildShare.push(cs);
+      cash.cost.push(cost); cash.revenue.push(rev); cash.net.push(net); cash.cum.push(cum);
+      cash.interest.push(interest); cash.debt.push(debtClose); cash.equityIn.push(useEq); cash.cumLev.push(cumLev);
+    }
+    const rd = monthly(P.disc);
+    const npv = C.npv(rd, cash.net);
+    const irrM = C.irr(cash.net);
+    const irr = irrM == null ? null : Math.pow(1 + irrM, 12) - 1;
+    let payback = null, minSoFar = Infinity;
+    for (let t = 0; t <= T; t++) {
+      minSoFar = Math.min(minSoFar, cash.cumLev[t]);
+      if (cash.cumLev[t] >= 0 && minSoFar < 0) { payback = t; break; }
+    }
+    return {
+      cash: cash, finance: interestSum, equityPlanned: E, equity: eqUsed, debt: peakDebt,
+      peakFunding: Math.max(0, -Math.min.apply(null, cash.cumLev)), npv: npv, irr: irr, irrMonthly: irrM, paybackMonth: payback, horizon: T,
+    };
+  }
+
+  /* ---------------- tek çalıştırma (çekirdek) ---------------- */
+  // n: normalleştirilmiş tasarım, a: C.clamp çıktısı, ov: { land, price, cost, rate, months, presale }
+  function run(n, a, ov) {
+    ov = ov || {};
+    const costMult = ov.cost == null ? 1 : ov.cost, priceMult = ov.price == null ? 1 : ov.price;
+    const F = a.finance;
+    const M = ov.months != null ? Math.max(3, Math.round(ov.months)) : F.months;
+    const boq = makeBoq(n, a, costMult);
+    const hard = boq.reduce(function (t, x) { return t + x.amount; }, 0);
+    const revenue = makeRevenue(n, a, priceMult);
+    const softItems = C.SOFT_DEFS.map(function (sd) {
+      const base = sd.base === 'revenue' ? revenue.net : hard;
+      const rate = a.soft[sd.id];
+      return { id: sd.id, label: sd.label, base: base, rate: rate, amount: base * rate, basis: sd.base, timing: sd.timing };
+    });
+    const soft = softItems.reduce(function (t, x) { return t + x.amount; }, 0);
+    const land = ov.land != null ? ov.land : a.land.cost;
+    const landTax = land * a.land.tapuHarc;
+    const sv = function (id) { return softItems.filter(function (x) { return x.id === id; })[0].amount; };
+    const cf = cashflow({
+      M: M, salesStart: Math.min(F.salesStart, M), presale: ov.presale != null ? ov.presale : F.presale,
+      rate: ov.rate != null ? ov.rate : F.rate, equity: F.equity, disc: F.disc,
+      month0: land + landTax + sv('proje') + sv('ruhsat'),
+      constr: hard + sv('danisma') + sv('genel') + sv('beklenmedik'),
+      netRev: revenue.net, mktRate: a.soft.pazarlama,
+    });
+    const total = hard + soft + land + landTax + cf.finance;
+    const profit = revenue.net - total;
+    return { boq: boq, hard: hard, softItems: softItems, soft: soft, land: land, landTax: landTax, finance: cf.finance, total: total, revenue: revenue, profit: profit, cf: cf };
+  }
+  const profitOf = function (n, a, ov) { return run(n, a, ov).profit; };
+
+  /* ---------------- başabaş ve kalıntı arsa ---------------- */
+  // Başabaş: tüm satış fiyatlarına (konut, ticari, otopark) uygulanan k çarpanı için kâr(k) = 0.
+  //   Kâr k'da tekdüze artan (gelir ↑, pazarlama payı < 1, finans ↓) → tam nakit akışı modelinde ikiye bölme.
+  //   Yaklaşık kapalı biçim: k ≈ (toplam − pazarlama) / (net gelir × (1 − pazarlama%)) — yalnız referans.
+  function solveBreakEven(n, a) {
+    const base = run(n, a);
+    if (!(base.revenue.net > 0)) return null;
+    let lo = 0.001, hi = 20;
+    if (profitOf(n, a, { price: hi }) < 0) return null;
+    if (profitOf(n, a, { price: lo }) > 0) return { k: lo, base: base };
+    for (let i = 0; i < 80; i++) {
+      const m = (lo + hi) / 2;
+      if (profitOf(n, a, { price: m }) < 0) lo = m; else hi = m;
+    }
+    return { k: (lo + hi) / 2, base: base };
+  }
+
+  // Kalıntı arsa: marj(L) = kâr(L)/net gelir = hedef.
+  //   f(L) = kâr(L) − hedef·net;  kâr(L) = net − (yapım+dolaylı) − L(1+τ) − finans(L)
+  //   Kapalı biçim tohumu: L* = f(0) / (1 + τ + φ),  φ = dFinans/dL (küçük adımla)
+  //   Sonra [0, f(0)/(1+τ)] aralığında ikiye bölmeyle tam nakit akışı modeline oturtulur.
+  function solveResidualLand(n, a) {
+    const tau = a.land.tapuHarc, m = a.targetMargin;
+    const R0 = run(n, a, { land: 0 });
+    const net = R0.revenue.net;
+    if (!(net > 0)) return { value: 0, raw: null, seed: 0 };
+    const f = function (L) { return profitOf(n, a, { land: L }) - m * net; };
+    const f0 = f(0);
+    const step = Math.max(1, Math.abs(f0) * 0.01);
+    const phi = Math.max(0, run(n, a, { land: step }).finance - R0.finance) / step;
+    const seed = f0 / (1 + tau + phi);
+    if (f0 <= 0) return { value: 0, raw: seed, seed: seed };
+    let lo = 0, hi = f0 / (1 + tau);
+    if (seed > lo && seed < hi) { if (f(seed) > 0) lo = seed; else hi = seed; }
+    for (let i = 0; i < 70; i++) {
+      const mid = (lo + hi) / 2;
+      if (f(mid) > 0) lo = mid; else hi = mid;
+    }
+    return { value: (lo + hi) / 2, raw: (lo + hi) / 2, seed: seed };
+  }
+
+  /* ---------------- uyarılar ---------------- */
+  function sameJson(x, y) { return JSON.stringify(x) === JSON.stringify(y); }
+  // kullanıcının varsayılanlardan değiştirdiği bölümler
+  function changedSections(a) {
+    const out = [];
+    if (Object.keys(a.prices).length) out.push('prices');
+    if (a.preset !== DEF.preset) out.push('preset');
+    if (!sameJson(a.soft, DEF.soft)) out.push('soft');
+    if (!sameJson(a.land, DEF.land)) out.push('land');
+    if (!sameJson(a.sales, DEF.sales)) out.push('sales');
+    if (!sameJson(a.finance, DEF.finance)) out.push('finance');
+    if (a.targetMargin !== DEF.targetMargin) out.push('targetMargin');
+    return out;
+  }
+
+  function makeWarnings(n, a, R, be, rl) {
+    const w = [];
+    const ch = changedSections(a);
+    if (!a.prices || !Object.keys(a.prices).length) w.push('Maliyet birim fiyatları ÖRNEK varsayılandır (gerçek değildir); Bakanlığın yıllık yaklaşık birim maliyetleri ve yerel teklifleri ile mutlaka değiştirin.');
+    if (ch.indexOf('sales') < 0 || (a.sales.base === DEF.sales.base && !Object.keys(a.sales.price).length)) w.push('Satış fiyatı (' + Math.round(a.sales.base) + ' ' + a.currency + '/m²) ÖRNEK varsayımdır; bölgenizin güncel emsal satış fiyatlarını girin.');
+    if (!(a.land.cost > 0)) w.push('Arsa bedeli girilmedi (0); kâr ve marj arsa maliyeti hariç görünür. Arsa bedelini Varsayımlar bölümüne girin.');
+    if (!(n.built > 0)) w.push('Zemin üstü brüt inşaat alanı (emsal) 0 ya da eksik; maliyet ve gelir hesaplanamaz.');
+    if (!(n.units > 0)) w.push('Daire dağılımı bulunamadı; konut geliri hesaplanamadı.');
+    if (n.units > 0 && !(n.grossSum > 0)) w.push('Daire brüt alanları eksik; konut geliri alan bilgisi olmadan hesaplanamaz.');
+    if (!(R.revenue.gross > 0)) w.push('Satış geliri sıfır; fiyat ve alan varsayımlarını kontrol edin.');
+    if (n.parkingNeed > n.parkingCap) w.push('Otopark yetersiz: gereken ' + n.parkingNeed + ' araç, kapasite ' + n.parkingCap + '.');
+    if (a.sales.parkingPrice > 0 && n.parkingCap > 0) w.push('Otopark yerlerinin tamamı ayrıca satılıyor varsayıldı (' + R.revenue.stalls + ' adet); zorunlu otopark konut fiyatına dahilse otopark fiyatını 0 yapın.');
+    if (a.sales.vatMode === 'net') w.push('Gelir KDV hariç gösterilir (fiyatlar %' + Math.round(a.sales.vat * 100) + ' KDV dahil girildi varsayıldı); maliyetlerde KDV ayrıca modellenmez.');
+    if (R.profit < 0) w.push('Bu varsayımlarla proje zarar ediyor (kâr ' + Math.round(R.profit) + ' ' + a.currency + ').');
+    else if (R.revenue.net > 0 && R.profit / R.revenue.net < a.targetMargin) w.push('Kâr marjı hedefin altında (%' + (R.profit / R.revenue.net * 100).toFixed(1).replace('.', ',') + ' < %' + Math.round(a.targetMargin * 100) + ').');
+    if (rl && rl.value <= 0 && R.revenue.net > 0) w.push('Hedef marj için kalıntı arsa değeri 0 ya da negatif: arsa bedeli sıfır olsa bile hedef marj sağlanmıyor.');
+    if (R.cf.peakFunding > 0 && R.cf.irr == null) w.push('Net nakit akışında işaret değişimi yok; IRR tanımsız.');
+    if (a.finance.salesStart >= a.finance.months) w.push('Satış başlangıcı inşaat süresine eşit ya da sonra; ön satış payı kullanılmadı.');
+    if (R.cf.paybackMonth == null && R.revenue.net > 0) w.push('Finansman sonrası kümülatif nakit akışı ufukta pozitife dönmüyor.');
+    w.push('Nakit akışı basitleştirilmiştir: satışlar satış anında tahsil edilir, kredi faizi bakiyeye eklenir, vergi ve enflasyon modellenmez.');
+    return w;
+  }
+
+  /* ---------------- compute ---------------- */
+  C.compute = function (d, a) {
+    const A = C.clamp(a), n = normD(d);
+    const R = run(n, A);
+    const rev = R.revenue;
+    const be = solveBreakEven(n, A);
+    const rl = solveResidualLand(n, A);
+    const sellable = rev.sellable;
+    const curPrice = sellable > 0 ? rev.gross / sellable : 0;
+    const breakEven = be ? {
+      pricePerM2: curPrice * be.k, netPricePerM2: sellable > 0 ? rev.net / sellable * be.k : 0, uplift: be.k - 1, factor: be.k, currentPricePerM2: curPrice,
+    } : { pricePerM2: null, netPricePerM2: null, uplift: null, factor: null, currentPricePerM2: curPrice };
+    const res = {
+      currency: A.currency, boq: R.boq, hard: R.hard, softItems: R.softItems, soft: R.soft, land: R.land, landTax: R.landTax, finance: R.finance, total: R.total,
+      revenue: { rows: rev.rows, commercial: rev.commercial, parking: rev.parking, gross: rev.gross, vat: rev.vat, net: rev.net, sellable: rev.sellable, stalls: rev.stalls, floorFactor: rev.floorFactor, floorFactors: rev.floorFactors, commercialArea: rev.commercialArea, commercialPrice: rev.commercialPrice },
+      profit: R.profit,
+      margin: rev.net > 0 ? R.profit / rev.net : 0,
+      roiOnCost: R.total > 0 ? R.profit / R.total : 0,
+      costPerM2: n.built > 0 ? R.total / n.built : 0,
+      hardPerM2: n.built > 0 ? R.hard / n.built : 0,
+      salePerM2: sellable > 0 ? rev.net / sellable : 0,
+      breakEven: breakEven,
+      residualLand: rl.value, residualLandRaw: rl.raw,
+      residualLandPerParcelM2: n.parcelArea > 0 ? rl.value / n.parcelArea : null,
+      equity: R.cf.equity, equityPlanned: R.cf.equityPlanned, debt: R.cf.debt, peakFunding: R.cf.peakFunding,
+      cash: R.cf.cash, npv: R.cf.npv, irr: R.cf.irr, irrMonthly: R.cf.irrMonthly, paybackMonth: R.cf.paybackMonth, horizon: R.cf.horizon,
+      warnings: [], disclaimer: C.DISCLAIMER, label: C.ILLUSTRATIVE_LABEL,
+      changed: changedSections(A),
+    };
+    res.warnings = makeWarnings(n, A, R, breakEven, rl);
+    return res;
+  };
+
+  /* ---------------- duyarlılık ---------------- */
+  C.sensitivity = function (d, a) {
+    const A = C.clamp(a), n = normD(d);
+    const steps = [-0.2, -0.1, 0, 0.1, 0.2];
+    const grid = { costs: steps.slice(), prices: steps.slice(), profit: [], margin: [] };
+    steps.forEach(function (cs) {
+      const pr = [], mg = [];
+      steps.forEach(function (ps) {
+        const R = run(n, A, { cost: 1 + cs, price: 1 + ps });
+        pr.push(R.profit); mg.push(R.revenue.net > 0 ? R.profit / R.revenue.net : 0);
+      });
+      grid.profit.push(pr); grid.margin.push(mg);
+    });
+    const base = run(n, A).profit;
+    const F = A.finance;
+    const drivers = [
+      { id: 'price', label: 'Satış fiyatı', ov: function (k) { return { price: k }; }, val: function (k) { return k; } },
+      { id: 'cost', label: 'İnşaat maliyeti', ov: function (k) { return { cost: k }; }, val: function (k) { return k; } },
+      { id: 'land', label: 'Arsa bedeli', ov: function (k) { return { land: A.land.cost * k }; }, val: function (k) { return A.land.cost * k; } },
+      { id: 'rate', label: 'Kredi faizi', ov: function (k) { return { rate: F.rate * k }; }, val: function (k) { return F.rate * k; } },
+      { id: 'months', label: 'İnşaat süresi', ov: function (k) { return { months: Math.max(3, Math.round(F.months * k)) }; }, val: function (k) { return Math.max(3, Math.round(F.months * k)); } },
+      { id: 'presale', label: 'Ön satış payı', ov: function (k) { return { presale: Math.min(1, F.presale * k) }; }, val: function (k) { return Math.min(1, F.presale * k); } },
+    ];
+    const tornado = drivers.map(function (dr) {
+      const lo = run(n, A, dr.ov(0.9)).profit, hi = run(n, A, dr.ov(1.1)).profit;
+      return { id: dr.id, label: dr.label, low: lo, high: hi, base: base, lowValue: dr.val(0.9), highValue: dr.val(1.1), swing: Math.abs(hi - lo) };
+    }).sort(function (x, y) { return y.swing - x.swing; });
+    return { grid: grid, tornado: tornado };
+  };
+
+  /* ---------------- özet (proje uzantısı) ---------------- */
+  C.summary = function (res, a) {
+    res = res || {};
+    const A = C.clamp(a);
+    const ch = changedSections(A);
+    const rv = function (v) { return v == null || !isFinite(v) ? null : Math.round(v); };
+    return {
+      currency: A.currency,
+      total: rv(res.total), hard: rv(res.hard), soft: rv(res.soft), land: rv(res.land), landTax: rv(res.landTax), finance: rv(res.finance),
+      revenueNet: rv(res.revenue && res.revenue.net), profit: rv(res.profit),
+      margin: res.margin == null ? null : r4(res.margin),
+      breakEvenPricePerM2: rv(res.breakEven && res.breakEven.pricePerM2),
+      residualLand: rv(res.residualLand), peakFunding: rv(res.peakFunding), npv: rv(res.npv),
+      irr: res.irr == null ? null : r4(res.irr),
+      assumptionsLabel: ch.length ? 'user assumptions' : 'illustrative defaults',
+      assumptionsLabelTr: ch.length ? 'Kullanıcı varsayımları' : 'ÖRNEK varsayılanlar',
+      changedSections: ch,
+      disclaimer: C.DISCLAIMER,
+    };
+  };
+
+  // dışarıya açılan iç yardımcılar (test ve arayüz için)
+  C.normalize = normD;
+  C.groupSubtotals = function (boq) {
+    const o = {};
+    (boq || []).forEach(function (x) { o[x.group] = (o[x.group] || 0) + x.amount; });
+    return o;
+  };
+
+  /* ==========================================================================
+     Excel çalışma kitabı  ·  CANLI FORMÜLLÜ
+     Kitap, JS modelinin sadeleştirilmiş ama aynı mantıklı bir kopyasıdır: BoQ, gelir, dolaylı giderler, nakit akışı
+     ve finansman formüllerle yeniden hesaplanır. Başabaş fiyat ve kalıntı arsa için tam model yerine formüllü yaklaşım
+     (finans, dışa aktarım anındaki kiriş eğimiyle doğrusallaştırılır) kullanılır; dışa aktarım anındaki tam model değerleri yanlarında statik verilir.
+     ========================================================================== */
+  C.toWorkbook = function (d, a, res, meta) {
+    const X = App.xlsx;
+    if (!X || !X.build) throw new Error('App.xlsx (29-lib-xlsx.js) yüklü değil');
+    meta = meta || {};
+    const A = C.clamp(a), n = normD(d);
+    res = res && res.boq ? res : C.compute(d, A);
+    const useCache = meta.cache !== false;
+    const sens = C.sensitivity(d, A);
+    const cur = A.currency;
+    const be = res.breakEven || {};
+    const SN = { ozet: 'Özet', va: 'Varsayımlar', boq: 'Metraj-Maliyet', gelir: 'Gelir', nakit: 'Nakit Akışı', duy: 'Duyarlılık' };
+    const Q = function (k) { return "'" + SN[k] + "'!"; };
+    const cn = X.colName;
+    const abs = function (r, c) { return '$' + cn(c) + '$' + (r + 1); };
+    const rel = function (r, c) { return cn(c) + (r + 1); };
+
+    const COLORS = { navy: '1F3A5F', mid: '3B5B85' };
+    const st = {
+      title: { b: true, size: 15, color: COLORS.navy },
+      note: { i: true, color: '555555' },
+      warn: { b: true, color: 'B00020', fill: 'FDE7E7' },
+      sec: { b: true, color: 'FFFFFF', fill: COLORS.navy },
+      hdr: { b: true, color: 'FFFFFF', fill: COLORS.mid, align: 'center', valign: 'center', wrap: true, border: 'all', borderColor: 'BBBBBB' },
+      lab: {},
+      inp: { fill: 'FFF2CC', color: '0000FF', border: 'all', borderColor: 'BF9000' },
+      calc: { border: 'all', borderColor: 'DDDDDD' },
+      sub: { b: true, fill: 'E8EEF5', border: 'all', borderColor: 'BBBBBB' },
+      tot: { b: true, fill: 'D9EAD3', border: 'all', borderColor: '6AA84F' },
+      dim: { color: '666666' },
+      stat: { fill: 'F3F3F3', color: '444444', border: 'all', borderColor: 'DDDDDD' },
+    };
+    const S = function (base, fmt, extra) { return Object.assign({}, base, fmt ? { fmt: fmt } : {}, extra || {}); };
+    const fx = function (f, v, s) {
+      const o = { f: f, s: s };
+      if (useCache && v != null && typeof v === 'number' && isFinite(v)) o.v = v;
+      return o;
+    };
+    const sheets = {};
+    const mk = function (key) { sheets[key] = { name: SN[key], rows: [] }; return sheets[key]; };
+    const put = function (sh, r, c, cell) { (sh.rows[r] = sh.rows[r] || [])[c] = cell; };
+    const fillRow = function (sh, r, c1, c2, s) { for (let c = c1; c <= c2; c++) if (!(sh.rows[r] && sh.rows[r][c] != null)) put(sh, r, c, { v: null, s: s }); };
+    const sheetHead = function (sh, title, width) {
+      put(sh, 0, 0, { v: title, s: st.title });
+      put(sh, 1, 0, { v: C.ILLUSTRATIVE_LABEL + ' — ' + 'sarı hücreler girdidir', s: st.warn });
+      fillRow(sh, 1, 1, width - 1, st.warn);
+    };
+    const Rf = {}; // ad → mutlak başvuru (sayfa adı dahil)
+
+    /* ----- geometri (diğer sayfalarca önceden bilinmesi gerekenler) ----- */
+    const types = Object.keys(n.byType).sort(typeOrder);
+    const kT = Math.max(1, types.length);
+    const gTop = 4, gEnd = gTop + kT - 1, gTot = gEnd + 1, gCom = gTot + 1, gPark = gCom + 1, gGross = gPark + 1, gVat = gGross + 1, gNet = gVat + 1, gUg = gNet + 1, gSell = gUg + 1;
+    const gelirRef = function (r, c) { return Q('gelir') + abs(r, c); };
+
+    /* ===================== VARSAYIMLAR ===================== */
+    const V = mk('va');
+    sheetHead(V, 'Varsayımlar ve tasarım verisi', 7);
+    put(V, 2, 0, { v: C.DISCLAIMER, s: st.note });
+    let vr = 4;
+    const vsec = function (t) { put(V, vr, 0, { v: t, s: st.sec }); fillRow(V, vr, 1, 6, st.sec); vr++; };
+    const vhead = function (arr) { arr.forEach(function (t, i) { put(V, vr, i, { v: t, s: st.hdr }); }); V.rowH = V.rowH || {}; V.rowH[vr] = 32; vr++; };
+    const inp = function (key, label, val, fmt, unit, note) {
+      put(V, vr, 0, { v: label, s: st.lab });
+      put(V, vr, 1, { v: val, s: S(st.inp, fmt) });
+      put(V, vr, 2, { v: unit || '', s: st.dim });
+      put(V, vr, 3, { v: note || '', s: st.dim });
+      Rf[key] = Q('va') + abs(vr, 1); vr++;
+    };
+    const calc = function (key, label, f, v, fmt, unit, note) {
+      put(V, vr, 0, { v: label, s: st.lab });
+      put(V, vr, 1, fx(f, v, S(st.calc, fmt)));
+      put(V, vr, 2, { v: unit || '', s: st.dim });
+      put(V, vr, 3, { v: note || '', s: st.dim });
+      Rf[key] = Q('va') + abs(vr, 1); vr++;
+    };
+    vhead(['Parametre', 'Değer', 'Birim', 'Açıklama']);
+    vsec('Genel');
+    inp('cur', 'Para birimi', cur, null, '', 'Yalnız etiket; sayılar bu birimde girilir');
+    const pre = PRE[A.preset];
+    inp('presetName', 'Kalite ön ayarı', pre.label, null, '', 'ekonomik / orta / lüks (örnek) — yalnız ince işler ve tesisat sınıflarını çarpar');
+    inp('presetMult', 'Kalite çarpanı (ince işler + tesisat)', pre.mult, 'dec2', '×', 'Ön ayar adıyla uyumlu çarpan; doğrudan değiştirilebilir');
+    inp('costMult', 'Maliyet duyarlılık çarpanı', 1, 'dec2', '×', '1 = değişmez; tüm BoQ birim fiyatlarını çarpar (ne olur analizi)');
+    inp('targetMargin', 'Hedef kâr marjı (kâr / net gelir)', A.targetMargin, 'pct1', '', 'Kalıntı arsa hesabında kullanılır');
+    vr++;
+    vsec('Tasarım verisi (bina üretecinden; elle değiştirilebilir)');
+    inp('parcel', 'Parsel alanı', n.parcelArea, 'dec2', 'm²', '');
+    inp('built', 'Zemin üstü brüt inşaat alanı (emsal)', n.built, 'dec2', 'm²', '');
+    inp('basement', 'Bodrum brüt alanı (tüm katlar)', n.basementArea, 'dec2', 'm²', '');
+    inp('footprint', 'Taban oturumu', n.footprint, 'dec2', 'm²', '');
+    inp('floors', 'Kat sayısı (zemin üstü)', n.floors, 'int', 'adet', '');
+    inp('height', 'Bina yüksekliği', n.height, 'dec2', 'm', 'Bilgi');
+    inp('facade', 'Cephe alanı (tahmini)', n.facade, 'dec2', 'm²', 'Çevre × yükseklik');
+    inp('open', 'Açık alan (parsel − taban)', n.openArea, 'dec2', 'm²', '');
+    inp('lifts', 'Asansör sayısı', n.lifts, 'int', 'adet', '4+ katta ~40 daireye bir (tahmin)');
+    inp('stops', 'Asansör durak sayısı (her asansör)', n.stops, 'int', 'adet', 'Kat + bodrum');
+    inp('commercial', 'Zemin kat ticari alan', n.commercial, 'dec2', 'm²', '');
+    inp('parkCap', 'Otopark kapasitesi', n.parkingCap, 'int', 'araç', '');
+    inp('parkNeed', 'Otopark ihtiyacı', n.parkingNeed, 'int', 'araç', 'Bilgi');
+    calc('common', 'Ortak alan (zemin üstü − daire brüt − ticari)', 'IF(' + gelirRef(gUg, 3) + '>0,MAX(0,' + 'REF_built' + '-' + gelirRef(gUg, 3) + '-' + 'REF_com' + '),0)', n.common, 'dec2', 'm²', 'Formül: Gelir sayfasındaki daire brüt toplamından');
+    vr++;
+    vsec('Birim fiyatlar — ' + 'ÖRNEK / ILLUSTRATIVE (kendi değerlerinizi "Kullanıcı fiyatı" sütununa yazın)');
+    vhead(['Poz – iş kalemi', 'Örnek fiyat (ÖRNEK)', 'Kullanıcı fiyatı (boş = örnek)', 'Etkin fiyat', 'Birim', 'Grup', 'Not']);
+    CLASSES.forEach(function (c) {
+      put(V, vr, 0, { v: c.poz + ' – ' + c.label, s: st.lab });
+      put(V, vr, 1, { v: c.price, s: S(st.stat, 'int') });
+      put(V, vr, 2, { v: A.prices[c.id] != null ? A.prices[c.id] : null, s: S(st.inp, 'int') });
+      put(V, vr, 3, fx('IF(ISNUMBER(' + rel(vr, 2) + '),' + rel(vr, 2) + ',' + rel(vr, 1) + '*IF(OR(' + rel(vr, 5) + '="ince",' + rel(vr, 5) + '="tesisat"),REF_presetMult,1))', uprice(c.id, A), S(st.calc, 'int')));
+      put(V, vr, 4, { v: c.unit, s: st.dim });
+      put(V, vr, 5, { v: c.group, s: st.dim });
+      put(V, vr, 6, { v: c.note, s: st.dim });
+      Rf['price:' + c.id] = Q('va') + abs(vr, 3); vr++;
+    });
+    vr++;
+    vsec('Dolaylı giderler (oran)');
+    C.SOFT_DEFS.forEach(function (sd) {
+      inp('soft:' + sd.id, sd.label, A.soft[sd.id], 'pct1', '', sd.base === 'revenue' ? 'Net satış geliri üzerinden' : 'Yapım maliyeti (hard) üzerinden');
+    });
+    vr++;
+    vsec('Arsa — kullanıcı girmelidir');
+    inp('landCost', 'Arsa bedeli', A.land.cost, 'int', cur, 'Girilmezse 0 kalır; kâr arsa hariç görünür');
+    inp('tapuHarc', 'Tapu harcı ve alım masrafı', A.land.tapuHarc, 'pct1', '', 'Arsa bedeline oran');
+    vr++;
+    vsec('Satış — ÖRNEK fiyatlar; bölge emsallerine göre değiştirin');
+    inp('base', 'Taban satış fiyatı (konut)', A.sales.base, 'int', cur + '/m² brüt', 'ÖRNEK; tür bazlı fiyat Gelir sayfasında girilebilir');
+    inp('ground', 'Zemin kat fiyat çarpanı', A.sales.ground, 'dec2', '×', '');
+    inp('floorPremium', 'Kat primi (1. kattan sonra her kat)', A.sales.floorPremium, 'pct1', '', 'Birimler konut katlarına eşit dağılır varsayımı');
+    inp('comPrice', 'Ticari satış fiyatı (boş = taban)', A.sales.commercialPrice, 'int', cur + '/m²', '');
+    inp('parkPrice', 'Otopark yeri satış fiyatı', A.sales.parkingPrice, 'int', cur + '/adet', '0 = konut fiyatına dahil');
+    inp('parkShare', 'Ayrıca satılan otopark payı', A.sales.parkingShare, 'pct1', '', '');
+    inp('vat', 'KDV oranı', A.sales.vat, 'pct1', '', '');
+    inp('vatMode', 'KDV kipi (net / gross)', A.sales.vatMode, null, '', 'net: fiyatlar KDV dahil, gelir KDV hariç gösterilir');
+    inp('eff', 'Satılabilir alan çarpanı (brüt → satılan)', A.sales.efficiencyNet, 'dec2', '×', '1 = brüt alan üzerinden satış');
+    calc('comEff', 'Etkin ticari fiyat', 'IF(ISNUMBER(REF_comPrice),REF_comPrice,REF_base)', res.revenue.commercialPrice, 'int', cur + '/m²', '');
+    vr++;
+    vsec('Finansman ve zaman');
+    inp('rate', 'Kredi faizi (yıllık)', A.finance.rate, 'pct1', '', 'Aylık eşdeğer bileşik oran kullanılır');
+    inp('equity', 'Özkaynak payı (maliyet üzerinden)', A.finance.equity, 'pct1', '', 'Önce özkaynak, sonra kredi');
+    inp('months', 'İnşaat süresi', A.finance.months, 'int', 'ay', 'En çok 120');
+    inp('salesStart', 'Satış başlangıcı', A.finance.salesStart, 'int', 'ay', 'İnşaat süresinden büyük olamaz');
+    inp('presale', 'Tamamlanmadan satılan pay', A.finance.presale, 'pct1', '', 'Satış başlangıcından tamamlanmaya doğrusal');
+    inp('disc', 'NPV iskonto oranı (yıllık)', A.finance.disc, 'pct1', '', '');
+    inp('K', 'S-eğrisi dikliği', C.SCURVE_K, 'dec2', '', 'Yapım giderinin aylara lojistik dağılımı');
+    // yer tutucuları çöz
+    const subst = function (f) {
+      return f.replace(/REF_([A-Za-z]+)/g, function (m, k) {
+        const map = { built: Rf.built, com: Rf.commercial, presetMult: Rf.presetMult, comPrice: Rf.comPrice, base: Rf.base };
+        return map[k] || m;
+      });
+    };
+    V.rows.forEach(function (row) { if (row) row.forEach(function (c) { if (c && c.f) c.f = subst(c.f); }); });
+    V.cols = [{ w: 52 }, { w: 22 }, { w: 22 }, { w: 18 }, { w: 12 }, { w: 12 }, { w: 80 }];
+    V.freeze = { row: 5, col: 0 };
+    V.tab = 'FFC000';
+
+    /* ===================== GELİR ===================== */
+    const G = mk('gelir');
+    sheetHead(G, 'Satış geliri', 12);
+    put(G, 2, 0, { v: 'Gelir = satılabilir m² × birim fiyat × ortalama kat çarpanı. Fiyatlar ÖRNEK; tür bazlı fiyat sütunu boşsa taban fiyat kullanılır.', s: st.note });
+    ['Tür', 'Adet', 'Brüt m² / daire', 'Satılabilir m²', 'Fiyat girdisi (boş = taban)', 'Etkin taban fiyat', 'Kat çarpanı (ort.)', 'Birim fiyat (' + cur + '/m²)', 'Tutar (' + cur + ')'].forEach(function (t, i) { put(G, 3, i, { v: t, s: st.hdr }); });
+    G.rowH = { 3: 34 };
+    const ffAvgRef = '$L$' + (gTop + res.revenue.floorFactors.length + 1); // ortalama hücresi (aşağıda)
+    const ffList = res.revenue.floorFactors;
+    const rowsRev = res.revenue.rows;
+    for (let i = 0; i < kT; i++) {
+      const r = gTop + i, t = types[i], rr = rowsRev[i];
+      put(G, r, 0, { v: t == null ? '—' : t, s: st.calc });
+      put(G, r, 1, { v: t == null ? 0 : n.byType[t], s: S(st.inp, 'int') });
+      put(G, r, 2, { v: t == null ? 0 : n.unitArea[t], s: S(st.inp, 'dec2') });
+      put(G, r, 3, fx(rel(r, 1) + '*' + rel(r, 2) + '*' + Rf.eff, rr && rr.area, S(st.calc, 'dec2')));
+      put(G, r, 4, { v: t != null && A.sales.price[t] != null ? A.sales.price[t] : null, s: S(st.inp, 'int') });
+      put(G, r, 5, fx('IF(ISNUMBER(' + rel(r, 4) + '),' + rel(r, 4) + ',' + Rf.base + ')', rr && rr.basePrice, S(st.calc, 'int')));
+      put(G, r, 6, fx(ffAvgRef, res.revenue.floorFactor, S(st.calc, '0.0000')));
+      put(G, r, 7, fx(rel(r, 5) + '*' + rel(r, 6), rr && rr.price, S(st.calc, 'int')));
+      put(G, r, 8, fx(rel(r, 3) + '*' + rel(r, 7), rr && rr.amount, S(st.calc, 'int')));
+    }
+    const rg = function (c) { return rel(gTop, c) + ':' + rel(gEnd, c); };
+    const resAmtJs = rowsRev.reduce(function (t, x) { return t + x.amount; }, 0);
+    put(G, gTot, 0, { v: 'Konut toplamı', s: st.sub });
+    put(G, gTot, 1, fx('SUM(' + rg(1) + ')', n.units, S(st.sub, 'int')));
+    put(G, gTot, 2, { v: null, s: st.sub });
+    put(G, gTot, 3, fx('SUM(' + rg(3) + ')', res.revenue.sellable - res.revenue.commercialArea, S(st.sub, 'dec2')));
+    fillRow(G, gTot, 4, 7, st.sub);
+    put(G, gTot, 8, fx('SUM(' + rg(8) + ')', resAmtJs, S(st.sub, 'int')));
+    put(G, gCom, 0, { v: 'Zemin kat ticari', s: st.calc });
+    put(G, gCom, 1, { v: null, s: st.calc }); put(G, gCom, 2, { v: null, s: st.calc });
+    put(G, gCom, 3, fx(Rf.commercial, res.revenue.commercialArea, S(st.calc, 'dec2')));
+    fillRow(G, gCom, 4, 6, st.calc);
+    put(G, gCom, 7, fx(Rf.comEff, res.revenue.commercialPrice, S(st.calc, 'int')));
+    put(G, gCom, 8, fx(rel(gCom, 3) + '*' + rel(gCom, 7), res.revenue.commercial, S(st.calc, 'int')));
+    put(G, gPark, 0, { v: 'Otopark yerleri (adet)', s: st.calc });
+    put(G, gPark, 1, fx('ROUND(' + Rf.parkCap + '*' + Rf.parkShare + ',0)', res.revenue.stalls, S(st.calc, 'int')));
+    fillRow(G, gPark, 2, 6, st.calc);
+    put(G, gPark, 7, fx(Rf.parkPrice, A.sales.parkingPrice, S(st.calc, 'int')));
+    put(G, gPark, 8, fx(rel(gPark, 1) + '*' + rel(gPark, 7), res.revenue.parking, S(st.calc, 'int')));
+    put(G, gGross, 0, { v: 'Brüt satış geliri' + (A.sales.vatMode === 'net' ? ' (KDV dahil)' : ''), s: st.sub });
+    fillRow(G, gGross, 1, 7, st.sub);
+    put(G, gGross, 8, fx(rel(gTot, 8) + '+' + rel(gCom, 8) + '+' + rel(gPark, 8), res.revenue.gross, S(st.sub, 'int')));
+    put(G, gVat, 0, { v: 'KDV (yalnız "net" kipinde düşülür)', s: st.calc });
+    fillRow(G, gVat, 1, 7, st.calc);
+    put(G, gVat, 8, fx('IF(' + Rf.vatMode + '="net",' + rel(gGross, 8) + '-' + rel(gGross, 8) + '/(1+' + Rf.vat + '),0)', res.revenue.vat, S(st.calc, 'int')));
+    put(G, gNet, 0, { v: 'NET SATIŞ GELİRİ', s: st.tot });
+    fillRow(G, gNet, 1, 7, st.tot);
+    put(G, gNet, 8, fx(rel(gGross, 8) + '-' + rel(gVat, 8), res.revenue.net, S(st.tot, 'int')));
+    put(G, gUg, 0, { v: 'Daire brüt toplamı (adet × brüt m²)', s: st.dim });
+    put(G, gUg, 3, fx('SUMPRODUCT(' + rg(1) + ',' + rg(2) + ')', n.unitsGross, S(st.calc, 'dec2')));
+    put(G, gSell, 0, { v: 'Satılabilir toplam alan (konut + ticari)', s: st.dim });
+    put(G, gSell, 3, fx(rel(gTot, 3) + '+' + rel(gCom, 3), res.revenue.sellable, S(st.calc, 'dec2')));
+    // kat çarpanı tablosu
+    put(G, 3, 10, { v: 'Kat', s: st.hdr }); put(G, 3, 11, { v: 'Fiyat çarpanı', s: st.hdr });
+    ffList.forEach(function (x, i) {
+      const r = gTop + i;
+      put(G, r, 10, { v: x.floor, s: S(st.calc, 'int') });
+      put(G, r, 11, fx('IF(' + rel(r, 10) + '=1,' + Rf.ground + ',1+' + Rf.floorPremium + '*(' + rel(r, 10) + '-1))', x.factor, S(st.calc, '0.0000')));
+    });
+    const ffAvgRow = gTop + ffList.length;
+    put(G, ffAvgRow, 10, { v: 'Ortalama', s: st.sub });
+    put(G, ffAvgRow, 11, fx('AVERAGE(' + rel(gTop, 11) + ':' + rel(ffAvgRow - 1, 11) + ')', res.revenue.floorFactor, S(st.sub, '0.0000')));
+    G.cols = [{ w: 38 }, { w: 10 }, { w: 14 }, { w: 16 }, { w: 20 }, { w: 16 }, { w: 14 }, { w: 18 }, { w: 20 }, { w: 3 }, { w: 10 }, { w: 14 }];
+    G.freeze = { row: 4, col: 1 };
+    G.tab = '6AA84F';
+    Rf.gNet = gelirRef(gNet, 8); Rf.gGross = gelirRef(gGross, 8); Rf.gVat = gelirRef(gVat, 8);
+    Rf.sellable = gelirRef(gSell, 3);
+
+    /* ===================== METRAJ-MALİYET ===================== */
+    const B = mk('boq');
+    sheetHead(B, 'Metraj ve maliyet (BoQ)', 9);
+    put(B, 2, 0, { v: 'Tutar = miktar × birim fiyat (Varsayımlar sayfasındaki etkin fiyat × maliyet çarpanı). Alt toplamlar SUBTOTAL ile, genel toplam alt toplamları saymaz.', s: st.note });
+    ['Poz', 'İş kalemi', 'Grup', 'Birim', 'Miktar', 'Birim fiyat (' + cur + ')', 'Tutar (' + cur + ')', 'Miktar dayanağı', 'Not'].forEach(function (t, i) { put(B, 3, i, { v: t, s: st.hdr }); });
+    B.rowH = { 3: 30 };
+    const QF = {
+      'kazi-iksa-temel': Rf.basement + '+' + Rf.footprint,
+      'kaba-insaat': Rf.built + '+' + Rf.basement,
+      'duvar-siva': Rf.built, 'ince-isler': Rf.built, 'mekanik': Rf.built, 'elektrik': Rf.built,
+      'cati-yalitim': Rf.footprint, 'cephe': Rf.facade, 'asansor': Rf.lifts + '*' + Rf.stops,
+      'cevre-duzenleme': Rf.open, 'bodrum-otopark': Rf.basement, 'ortak-alan': Rf.common,
+    };
+    const boqById = {};
+    res.boq.forEach(function (x) { boqById[x.id] = x; });
+    let br = 4;
+    const gFirst = br, subRows = [];
+    Object.keys(GROUPS).forEach(function (g) {
+      const first = br;
+      CLASSES.filter(function (c) { return c.group === g; }).forEach(function (c) {
+        const x = boqById[c.id];
+        put(B, br, 0, { v: c.poz, s: st.calc });
+        put(B, br, 1, { v: c.label, s: st.calc });
+        put(B, br, 2, { v: g, s: st.calc });
+        put(B, br, 3, { v: c.unit, s: st.calc });
+        put(B, br, 4, fx('ROUND(' + QF[c.id] + ',2)', x && x.qty, S(st.calc, 'dec2')));
+        put(B, br, 5, fx(Rf['price:' + c.id] + '*' + Rf.costMult, x && x.price, S(st.calc, 'int')));
+        put(B, br, 6, fx(rel(br, 4) + '*' + rel(br, 5), x && x.amount, S(st.calc, 'int')));
+        put(B, br, 7, { v: (x ? x.qtyNote : '') || c.qtyBasis, s: st.dim });
+        put(B, br, 8, { v: c.note, s: st.dim });
+        br++;
+      });
+      const gs = C.groupSubtotals(res.boq)[g];
+      put(B, br, 0, { v: '', s: st.sub });
+      put(B, br, 1, { v: 'Ara toplam — ' + GROUPS[g], s: st.sub });
+      fillRow(B, br, 2, 5, st.sub);
+      put(B, br, 6, fx('SUBTOTAL(9,' + rel(first, 6) + ':' + rel(br - 1, 6) + ')', gs, S(st.sub, 'int')));
+      fillRow(B, br, 7, 8, st.sub);
+      subRows.push(br);
+      br++;
+    });
+    const gLast = br - 1;
+    put(B, br, 1, { v: 'YAPIM MALİYETİ (HARD)', s: st.tot });
+    fillRow(B, br, 0, 5, st.tot);
+    put(B, br, 6, fx('SUBTOTAL(9,' + rel(gFirst, 6) + ':' + rel(gLast, 6) + ')', res.hard, S(st.tot, 'int')));
+    fillRow(B, br, 7, 8, st.tot);
+    Rf.hard = Q('boq') + abs(br, 6);
+    br += 2;
+    // dolaylı giderler
+    ['', 'Dolaylı gider', 'Baz', 'Oran', 'Baz tutarı', '', 'Tutar (' + cur + ')'].forEach(function (t, i) { put(B, br, i, { v: t, s: st.hdr }); });
+    br++;
+    const softFirst = br;
+    C.SOFT_DEFS.forEach(function (sd) {
+      const it = res.softItems.filter(function (x) { return x.id === sd.id; })[0];
+      put(B, br, 1, { v: sd.label, s: st.calc });
+      put(B, br, 2, { v: sd.base === 'revenue' ? 'Net gelir' : 'Hard', s: st.calc });
+      put(B, br, 3, fx(Rf['soft:' + sd.id], A.soft[sd.id], S(st.calc, 'pct1')));
+      put(B, br, 4, fx(sd.base === 'revenue' ? Rf.gNet : Rf.hard, it && it.base, S(st.calc, 'int')));
+      put(B, br, 5, { v: null, s: st.calc });
+      put(B, br, 6, fx(rel(br, 4) + '*' + rel(br, 3), it && it.amount, S(st.calc, 'int')));
+      Rf['s:' + sd.id] = Q('boq') + abs(br, 6);
+      br++;
+    });
+    put(B, br, 1, { v: 'Dolaylı giderler toplamı', s: st.sub });
+    fillRow(B, br, 0, 5, st.sub);
+    put(B, br, 6, fx('SUM(' + rel(softFirst, 6) + ':' + rel(br - 1, 6) + ')', res.soft, S(st.sub, 'int')));
+    Rf.soft = Q('boq') + abs(br, 6); br++;
+    put(B, br, 1, { v: 'Arsa bedeli', s: st.calc });
+    put(B, br, 6, fx(Rf.landCost, res.land, S(st.calc, 'int'))); Rf.land = Q('boq') + abs(br, 6); br++;
+    put(B, br, 1, { v: 'Tapu harcı ve alım masrafı', s: st.calc });
+    put(B, br, 3, fx(Rf.tapuHarc, A.land.tapuHarc, S(st.calc, 'pct1')));
+    put(B, br, 4, fx(Rf.land, res.land, S(st.calc, 'int')));
+    put(B, br, 6, fx(rel(br, 4) + '*' + rel(br, 3), res.landTax, S(st.calc, 'int'))); Rf.tax = Q('boq') + abs(br, 6); br++;
+    put(B, br, 1, { v: 'Finansman gideri (Nakit Akışı sayfasındaki toplam faiz)', s: st.calc });
+    // finans hücresi Nakit Akışı sayfası kurulunca doldurulur
+    const finRowB = br; br++;
+    put(B, br, 1, { v: 'TOPLAM MALİYET', s: st.tot });
+    fillRow(B, br, 0, 5, st.tot);
+    put(B, br, 6, fx(Rf.hard + '+' + Rf.soft + '+' + Rf.land + '+' + Rf.tax + '+' + rel(finRowB, 6), res.total, S(st.tot, 'int')));
+    fillRow(B, br, 7, 8, st.tot);
+    Rf.total = Q('boq') + abs(br, 6);
+    B.cols = [{ w: 8 }, { w: 52 }, { w: 12 }, { w: 10 }, { w: 14 }, { w: 16 }, { w: 20 }, { w: 44 }, { w: 80 }];
+    B.freeze = { row: 4, col: 2 };
+    B.tab = '3B5B85';
+
+    /* ===================== NAKİT AKIŞI ===================== */
+    const N = mk('nakit');
+    sheetHead(N, 'Aylık nakit akışı, finansman, NPV ve IRR', 24);
+    put(N, 2, 0, { v: 'Ay 0 = arsa + proje + ruhsat; ay 1..M inşaat (S-eğrisi); satış payları doğrusal; faiz ortalama çekili bakiye üzerinden bakiyeye eklenir. 127 satır (ay 0..126) — ufuk dışı satırlar 0 görünür.', s: st.note });
+    const NP = {}; // parametre başvuruları
+    const nparam = function (key, row, label, f, v, fmt) {
+      put(N, row, 0, { v: label, s: st.lab });
+      put(N, row, 1, fx(f, v, S(st.calc, fmt)));
+      NP[key] = abs(row, 1);
+    };
+    const cf = res.cash;
+    const Tn = res.horizon, Mn = A.finance.months;
+    const Sn = Math.min(A.finance.salesStart, Mn);
+    const L3n = Math.round(Mn / 3);
+    nparam('M', 3, 'İnşaat süresi M (ay)', Rf.months, Mn, 'int');
+    nparam('S', 4, 'Satış başlangıcı S (ay)', 'MIN(' + Rf.salesStart + ',' + abs(3, 1) + ')', Sn, 'int');
+    nparam('pre', 5, 'Ön satış payı', Rf.presale, A.finance.presale, 'pct1');
+    nparam('pEff', 6, 'Etkin ön satış payı', 'IF(' + NP.M + '>' + NP.S + ',' + NP.pre + ',0)', Mn > Sn ? A.finance.presale : 0, 'pct1');
+    nparam('L3', 7, 'Son üçte bir (ay)', 'ROUND(' + NP.M + '/3,0)', L3n, 'int');
+    nparam('nPre', 8, 'Ön satış penceresi (ay)', NP.M + '-' + NP.S, Mn - Sn, 'int');
+    nparam('rs', 9, 'Kalan satış başlangıcı (ay)', NP.M + '-' + NP.L3 + '+1', Mn - L3n + 1, 'int');
+    nparam('T', 10, 'Ufuk T = M + 6 (ay)', NP.M + '+6', Tn, 'int');
+    nparam('nRem', 11, 'Kalan satış penceresi (ay)', NP.T + '-' + NP.rs + '+1', Tn - (Mn - L3n + 1) + 1, 'int');
+    nparam('rm', 12, 'Aylık faiz', '(1+' + Rf.rate + ')^(1/12)-1', Math.pow(1 + A.finance.rate, 1 / 12) - 1, '0.0000%');
+    nparam('rd', 13, 'Aylık iskonto', '(1+' + Rf.disc + ')^(1/12)-1', Math.pow(1 + A.finance.disc, 1 / 12) - 1, '0.0000%');
+    nparam('K', 14, 'S-eğrisi dikliği', Rf.K, C.SCURVE_K, 'dec2');
+    nparam('lo', 15, 'S-eğrisi alt (σ(−K/2))', '1/(1+EXP(' + NP.K + '/2))', sig(-C.SCURVE_K / 2), '0.0000');
+    nparam('hi', 16, 'S-eğrisi üst (σ(K/2))', '1/(1+EXP(-' + NP.K + '/2))', sig(C.SCURVE_K / 2), '0.0000');
+    const m0 = res.land + res.landTax + res.softItems.filter(function (x) { return x.id === 'proje' || x.id === 'ruhsat'; }).reduce(function (t, x) { return t + x.amount; }, 0);
+    const cst = res.hard + res.softItems.filter(function (x) { return x.id === 'danisma' || x.id === 'genel' || x.id === 'beklenmedik'; }).reduce(function (t, x) { return t + x.amount; }, 0);
+    nparam('m0', 17, 'Ay 0 gideri (arsa + tapu + proje + ruhsat)', Rf.land + '+' + Rf.tax + '+' + Rf['s:proje'] + '+' + Rf['s:ruhsat'], m0, 'int');
+    nparam('cs', 18, 'Yapım giderleri (hard + danışmanlık + genel + beklenmedik)', Rf.hard + '+' + Rf['s:danisma'] + '+' + Rf['s:genel'] + '+' + Rf['s:beklenmedik'], cst, 'int');
+    nparam('rev', 19, 'Net satış geliri', Rf.gNet, res.revenue.net, 'int');
+    nparam('mk', 20, 'Pazarlama oranı (gelir payı)', Rf.soft + ':pazarlama', A.soft.pazarlama, 'pct1');
+    N.rows[20][1].f = Rf['soft:pazarlama'];
+    const pf = m0 + cst + A.soft.pazarlama * res.revenue.net;
+    nparam('pf', 21, 'Finansman öncesi toplam maliyet', NP.m0 + '+' + NP.cs + '+' + NP.rev + '*' + NP.mk, pf, 'int');
+    nparam('E', 22, 'Planlanan özkaynak (özkaynak payı × maliyet)', Rf.equity + '*' + NP.pf, res.equityPlanned, 'int');
+
+    const th = 25, r0 = th + 1, NR = 127, rL = r0 + NR - 1;
+    const heads = ['Ay t', 'Satış payı', 'Yapım payı (S)', 'Yapım gideri', 'Ay 0 gideri', 'Pazarlama', 'Toplam gider', 'Net gelir', 'Net nakit (finans öncesi)', 'Kümülatif (finans öncesi)',
+      'Nakit açılış', 'Özkaynak kalan (açılış)', 'Borç açılış', 'Fon ihtiyacı', 'Nakitten karşılanan', 'Özkaynaktan karşılanan', 'Kredi çekimi', 'Kredi geri ödeme', 'Faiz', 'Borç kapanış', 'Nakit kapanış', 'Özkaynak kalan (kapanış)', 'Kümülatif (finans sonrası)', 'Geri ödendi bayrağı'];
+    heads.forEach(function (t, i) { put(N, th, i, { v: t, s: st.hdr }); });
+    N.rowH = { 25: 48 };
+    const Fx = function (x) { return '(1/(1+EXP(-' + NP.K + '*(' + x + '-0.5)))-' + NP.lo + ')/(' + NP.hi + '-' + NP.lo + ')'; };
+    for (let i = 0; i < NR; i++) {
+      const r = r0 + i, t = rel(r, 0), pv = i > 0 ? r - 1 : null;
+      const c = function (k) { return rel(r, k); };
+      const p = function (k) { return pv == null ? null : rel(pv, k); };
+      const cell = function (k, f, fmt, v) { put(N, r, k, fx(f, v, S(st.calc, fmt))); };
+      put(N, r, 0, { v: i, s: S(st.calc, 'int') });
+      cell(1, 'IF(' + t + '>' + NP.T + ',0,IF(AND(' + t + '>' + NP.S + ',' + t + '<=' + NP.M + ',' + NP.nPre + '>0),' + NP.pEff + '/' + NP.nPre + ',0)+IF(' + t + '>=' + NP.rs + ',(1-' + NP.pEff + ')/' + NP.nRem + ',0))', '0.0000');
+      cell(2, 'IF(AND(' + t + '>=1,' + t + '<=' + NP.M + '),' + Fx(t + '/' + NP.M) + '-' + Fx('(' + t + '-1)/' + NP.M) + ',0)', '0.0000');
+      cell(3, NP.cs + '*' + c(2), 'int');
+      cell(4, 'IF(' + t + '=0,' + NP.m0 + ',0)', 'int');
+      cell(5, NP.mk + '*' + c(7), 'int');
+      cell(6, c(3) + '+' + c(4) + '+' + c(5), 'int');
+      cell(7, NP.rev + '*' + c(1), 'int');
+      cell(8, c(7) + '-' + c(6), 'int');
+      cell(9, (pv == null ? '' : p(9) + '+') + c(8), 'int');
+      cell(10, pv == null ? '0' : p(20), 'int');
+      cell(11, pv == null ? NP.E : p(21), 'int');
+      cell(12, pv == null ? '0' : p(19), 'int');
+      cell(13, 'MAX(0,-' + c(8) + ')', 'int');
+      cell(14, 'MIN(' + c(10) + ',' + c(13) + ')', 'int');
+      cell(15, 'MIN(' + c(11) + ',' + c(13) + '-' + c(14) + ')', 'int');
+      cell(16, c(13) + '-' + c(14) + '-' + c(15), 'int');
+      cell(17, 'MIN(' + c(12) + ',MAX(0,' + c(8) + '))', 'int');
+      cell(18, 'IF(' + t + '>' + NP.T + ',0,' + NP.rm + '*(' + c(12) + '+(' + c(16) + '-' + c(17) + ')/2))', 'int');
+      cell(19, c(12) + '+' + c(16) + '-' + c(17) + '+' + c(18), 'int');
+      cell(20, c(10) + '-' + c(14) + '+MAX(0,' + c(8) + ')-' + c(17), 'int');
+      cell(21, c(11) + '-' + c(15), 'int');
+      cell(22, (pv == null ? '' : p(22) + '+') + c(8) + '-' + c(18), 'int');
+      cell(23, 'IF(AND(' + c(22) + '>=0,MIN(' + abs(r0, 22) + ':' + c(22) + ')<0),1,0)', 'int');
+    }
+    const colR = function (k) { return abs(r0, k) + ':' + abs(rL, k); };
+    const nres = function (row, label, f, v, fmt) {
+      put(N, row, 3, { v: label, s: st.lab });
+      put(N, row, 4, fx(f, v, S(st.tot, fmt)));
+      return Q('nakit') + abs(row, 4);
+    };
+    Rf.fin = nres(3, 'Finans gideri (toplam faiz)', 'SUM(' + colR(18) + ')', res.finance, 'int');
+    Rf.eqUsed = nres(4, 'Özkaynak (kullanılan)', 'SUM(' + colR(15) + ')', res.equity, 'int');
+    Rf.debtPeak = nres(5, 'Kredi (en yüksek bakiye)', 'MAX(' + colR(19) + ')', res.debt, 'int');
+    Rf.peak = nres(6, 'Zirve fonlama ihtiyacı', 'MAX(0,-MIN(' + colR(22) + '))', res.peakFunding, 'int');
+    Rf.npv = nres(7, 'NPV (finans öncesi net akış, aylık iskonto)', rel(r0, 8) + '+NPV(' + NP.rd + ',' + rel(r0 + 1, 8) + ':' + rel(rL, 8) + ')', res.npv, 'int');
+    const irrAddr = nres(8, 'IRR (aylık)', 'IFERROR(IRR(' + rel(r0, 8) + ':' + rel(rL, 8) + ',0.01),"—")', res.irrMonthly, '0.0000%');
+    Rf.irr = nres(9, 'IRR (yıllık)', 'IFERROR((1+' + irrAddr.replace(/^.*!/, '') + ')^12-1,"—")', res.irr, '0.0%');
+    Rf.payback = nres(10, 'Geri ödeme ayı (finans sonrası küm. ≥ 0)', 'IFERROR(MATCH(1,' + colR(23) + ',0)-1,"—")', res.paybackMonth, 'int');
+    Rf.chk = nres(11, 'Kontrol: son küm. (finans sonrası) − kâr', rel(rL, 22) + '-REF_PROFIT', 0, 'int');
+    put(N, 12, 3, { v: 'Kontrol 0 (≈) olmalıdır; kâr = net gelir − toplam maliyet.', s: st.note });
+    N.cols = [{ w: 40 }, { w: 14 }, { w: 14 }].concat(Array.apply(null, Array(21)).map(function () { return { w: 15 }; }));
+    N.cols[3] = { w: 36 }; N.cols[4] = { w: 16 };
+    N.freeze = { row: 26, col: 1 };
+    N.tab = 'E06666';
+    // finans satırı (Metraj-Maliyet)
+    put(B, finRowB, 6, fx(Rf.fin, res.finance, S(st.calc, 'int')));
+    fillRow(B, finRowB, 2, 5, st.calc);
+
+    /* ===================== ÖZET ===================== */
+    const O = mk('ozet');
+    put(O, 0, 0, { v: 'Maliyet ve Fizibilite — Ön Hesap' + (meta.name ? ' · ' + meta.name : ''), s: st.title });
+    put(O, 1, 0, { v: C.ILLUSTRATIVE_LABEL, s: st.warn }); fillRow(O, 1, 1, 3, st.warn);
+    put(O, 2, 0, { v: C.DISCLAIMER, s: st.note });
+    put(O, 3, 0, { v: 'Tarih: ' + (meta.date || (App.util && App.util.today ? App.util.today() : '')) + ' · Para birimi: ' + cur + ' · Varsayımlar: ' + (changedSections(A).length ? 'kullanıcı değiştirdi (' + changedSections(A).join(', ') + ')' : 'ÖRNEK varsayılanlar (değiştirilmedi)'), s: st.dim });
+    let orow = 5;
+    const osec = function (t) { put(O, orow, 0, { v: t, s: st.sec }); fillRow(O, orow, 1, 3, st.sec); orow++; };
+    const kv = function (key, label, f, v, fmt, note, style) {
+      put(O, orow, 0, { v: label, s: style === 'tot' ? st.tot : st.lab });
+      put(O, orow, 1, fx(f, v, S(style === 'tot' ? st.tot : st.calc, fmt)));
+      put(O, orow, 2, { v: note || '', s: st.dim });
+      Rf[key] = Q('ozet') + abs(orow, 1); orow++;
+    };
+    osec('Temel göstergeler (formüllü — Varsayımlar sayfası değişince yeniden hesaplanır)');
+    kv('o_total', 'Toplam maliyet (' + cur + ')', Rf.total, res.total, 'int', 'yapım + dolaylı + arsa + tapu + finansman', 'tot');
+    kv('o_hard', 'Yapım maliyeti (hard)', Rf.hard, res.hard, 'int', 'Metraj-Maliyet sayfası');
+    kv('o_soft', 'Dolaylı giderler', Rf.soft, res.soft, 'int', '');
+    kv('o_land', 'Arsa bedeli', Rf.land, res.land, 'int', 'Kullanıcı girdisi');
+    kv('o_tax', 'Tapu harcı ve masraf', Rf.tax, res.landTax, 'int', '');
+    kv('o_fin', 'Finansman gideri', Rf.fin, res.finance, 'int', 'Nakit Akışı sayfasındaki toplam faiz');
+    kv('o_gross', 'Brüt satış geliri', Rf.gGross, res.revenue.gross, 'int', '');
+    kv('o_vat', 'KDV', Rf.gVat, res.revenue.vat, 'int', '');
+    kv('o_net', 'Net satış geliri', Rf.gNet, res.revenue.net, 'int', '', 'tot');
+    kv('o_profit', 'Kâr (net gelir − toplam maliyet)', Rf.gNet + '-' + Rf.total, res.profit, 'int', '', 'tot');
+    kv('o_margin', 'Kâr marjı (kâr / net gelir)', 'IFERROR(' + Rf.o_profit + '/' + Rf.gNet + ',0)', res.margin, 'pct1', 'Hedef: ' + Math.round(A.targetMargin * 1000) / 10 + '%');
+    kv('o_roi', 'Maliyet üzerinden getiri (kâr / toplam maliyet)', 'IFERROR(' + Rf.o_profit + '/' + Rf.total + ',0)', res.roiOnCost, 'pct1', '');
+    kv('o_cpm', 'Maliyet / zemin üstü brüt alan (' + cur + '/m²)', 'IFERROR(' + Rf.total + '/' + Rf.built + ',0)', res.costPerM2, 'int', '');
+    kv('o_spm', 'Net satış / satılabilir m² (' + cur + '/m²)', 'IFERROR(' + Rf.gNet + '/' + Rf.sellable + ',0)', res.salePerM2, 'int', '');
+    // finansın fiyata duyarlılığı ψ (statik kiriş eğimi: k = 1 ile başabaş k arasında; dışa aktarım anında tam modelle)
+    const kb = be.factor;
+    const dk = kb != null && isFinite(kb) && Math.abs(kb - 1) > 1e-4 ? kb - 1 : 0.01;
+    const psi = (run(n, A, { price: 1 + dk }).finance - res.finance) / dk;
+    put(O, orow, 0, { v: 'Finansın fiyata duyarlılığı ψ (dışa aktarım anı; yaklaşım katsayısı)', s: st.lab });
+    put(O, orow, 1, { v: psi, s: S(st.inp, 'int') });
+    put(O, orow, 2, { v: 'Başabaş yaklaşımı için sabit (kiriş eğimi: finans gideri / fiyat çarpanı); faiz/süre/özkaynak değişirse tam modelle yeniden dışa aktarın', s: st.dim });
+    Rf.psi = Q('ozet') + abs(orow, 1); orow++;
+    const kBE = '(' + Rf.total + '-' + Rf.fin + '-' + Rf['s:pazarlama'] + '+' + Rf.fin + '-' + Rf.psi + ')/(' + Rf.gNet + '*(1-' + Rf['soft:pazarlama'] + ')-' + Rf.psi + ')';
+    kv('o_k', 'Başabaş fiyat çarpanı k (yaklaşık, finans doğrusallaştırılmış)', 'IFERROR(' + kBE + ',"—")', be.factor, '0.0000', 'k = (X + finans − ψ) / (net gelir × (1 − pazarlama %) − ψ),  X = toplam − finans − pazarlama');
+    kv('o_be', 'Başabaş ortalama satış fiyatı (' + cur + '/m², brüt gelir / satılabilir m² × k)', 'IFERROR(' + Rf.gGross + '/' + Rf.sellable + '*' + Rf.o_k + ',"—")', be.pricePerM2, 'int', 'Yaklaşık (<1% fark hedeflenir); tam model değeri aşağıda');
+    kv('o_up', 'Başabaş için gereken fiyat değişimi', 'IFERROR(' + Rf.o_k + '-1,"—")', be.uplift, 'pct1', 'Negatif = fiyat düşebilir');
+    // kalıntı arsa için finans yükü: cari arsa ile kalıntı arsa arasındaki kiriş eğimi (dışa aktarım anında, tam modelle)
+    const Lr = res.residualLand, L0 = res.land;
+    const stepL = Math.abs(Lr - L0) > 1000 ? Lr - L0 : Math.max(1e5, 0.05 * Math.max(L0, 1e6));
+    const phi = Math.max(0, (run(n, A, { land: L0 + stepL }).finance - res.finance) / stepL);
+    put(O, orow, 0, { v: 'Arsa başına finans yükü φ (dışa aktarım anı; yaklaşım katsayısı)', s: st.lab });
+    put(O, orow, 1, { v: phi, s: S(st.inp, '0.0000') });
+    put(O, orow, 2, { v: 'Kalıntı arsa yaklaşımı için sabit (kiriş eğimi: finans gideri / arsa bedeli); faiz/özkaynak/süre değişirse tam modelle yeniden dışa aktarın', s: st.dim });
+    Rf.phi = Q('ozet') + abs(orow, 1); orow++;
+    kv('o_rl', 'Kalıntı arsa değeri (yaklaşık, hedef marj için)', 'MAX(0,' + Rf.land + '+(' + Rf.o_profit + '-' + Rf.targetMargin + '*' + Rf.gNet + ')/(1+' + Rf.tapuHarc + '+' + Rf.phi + '))', res.residualLand, 'int', 'L = L₀ + (kâr − hedef·net) / (1 + tapu + φ),  φ = kiriş eğimi');
+    kv('o_peak', 'Zirve fonlama ihtiyacı', Rf.peak, res.peakFunding, 'int', 'Birikimli açığın (faiz dahil) en derin noktası');
+    kv('o_eq', 'Kullanılan özkaynak', Rf.eqUsed, res.equity, 'int', '');
+    kv('o_debt', 'Kredi (en yüksek bakiye)', Rf.debtPeak, res.debt, 'int', '');
+    kv('o_npv', 'NPV (' + Math.round(A.finance.disc * 100) + '% yıllık iskonto)', Rf.npv, res.npv, 'int', 'Finans öncesi proje net akışı');
+    kv('o_irr', 'IRR (yıllık)', Rf.irr, res.irr, '0.0%', 'Aylık IRR yıllıklaştırılmış; işaret değişimi yoksa —');
+    kv('o_pb', 'Geri ödeme ayı', Rf.payback, res.paybackMonth, 'int', '');
+    orow++;
+    osec('Tam model değerleri — dışa aktarım anında hesaplandı (STATİK; girdi değişince güncellenmez)');
+    const stat = function (label, v, fmt, note) {
+      put(O, orow, 0, { v: label, s: st.lab });
+      put(O, orow, 1, { v: v == null || !isFinite(v) ? '—' : v, s: S(st.stat, fmt) });
+      put(O, orow, 2, { v: note || '', s: st.dim }); orow++;
+    };
+    stat('Kâr', res.profit, 'int', 'Formüllü kâr bu değerle eşleşmelidir (aynı girdilerle)');
+    stat('Kâr marjı', res.margin, 'pct1');
+    stat('Başabaş ortalama satış fiyatı (tam model)', be.pricePerM2, 'int', 'Nakit akışı yeniden çözülerek (finans fiyatla değişir)');
+    stat('Başabaş için gereken fiyat değişimi (tam model)', be.uplift, 'pct1');
+    stat('Kalıntı arsa değeri (tam model)', res.residualLand, 'int', 'Hedef marj ' + Math.round(A.targetMargin * 1000) / 10 + '%');
+    stat('NPV', res.npv, 'int'); stat('IRR (yıllık)', res.irr, '0.0%');
+    orow++;
+    osec('Uyarılar');
+    res.warnings.forEach(function (w) { put(O, orow, 0, { v: '• ' + w, s: st.dim }); orow++; });
+    orow++;
+    osec('Notlar');
+    [
+      'Bu kitap JS modelinin formüllü kopyasıdır: BoQ, gelir, dolaylı gider, nakit akışı ve finansman Excel/LibreOffice\'te yeniden hesaplanır.',
+      'Başabaş fiyat ve kalıntı arsa formüllü sürümde yaklaşıktır (finans, dışa aktarım anındaki kiriş eğimiyle doğrusallaştırılır); tam model değerleri yukarıda statik verilmiştir.',
+      'Duyarlılık sayfası dışa aktarım anında hesaplanmış STATİK değerlerdir.',
+      'Tüm birim fiyatlar ÖRNEK varsayımdır; resmî birim maliyet tebliği ve yerel piyasa verisiyle değiştirilmelidir.',
+    ].forEach(function (t) { put(O, orow, 0, { v: t, s: st.dim }); orow++; });
+    O.cols = [{ w: 70 }, { w: 22 }, { w: 80 }, { w: 4 }];
+    O.tab = '1F3A5F';
+    // Nakit Akışı kontrol hücresindeki kâr başvurusu
+    N.rows[11][4].f = N.rows[11][4].f.replace('REF_PROFIT', Rf.o_profit);
+
+    /* ===================== DUYARLILIK ===================== */
+    const D = mk('duy');
+    sheetHead(D, 'Duyarlılık (statik)', 8);
+    put(D, 2, 0, { v: 'Aşağıdaki değerler dışa aktarım anında tam modelle hesaplanmış STATİK değerlerdir; Varsayımlar değişince güncellenmez.', s: st.note });
+    let dr = 4;
+    const gridT = function (title, mat, fmt) {
+      put(D, dr, 0, { v: title, s: st.sec }); fillRow(D, dr, 1, 5, st.sec); dr++;
+      put(D, dr, 0, { v: 'Maliyet ↓ / Fiyat →', s: st.hdr });
+      sens.grid.prices.forEach(function (p, j) { put(D, dr, 1 + j, { v: (p > 0 ? '+' : '') + Math.round(p * 100) + '%', s: st.hdr }); });
+      dr++;
+      sens.grid.costs.forEach(function (cs, i) {
+        put(D, dr, 0, { v: (cs > 0 ? '+' : '') + Math.round(cs * 100) + '%', s: st.hdr });
+        mat[i].forEach(function (v, j) { put(D, dr, 1 + j, { v: v, s: S(i === 2 && j === 2 ? st.tot : st.stat, fmt) }); });
+        dr++;
+      });
+      dr++;
+    };
+    gridT('Kâr (' + cur + ') — inşaat maliyeti × satış fiyatı', sens.grid.profit, 'int');
+    gridT('Kâr marjı — inşaat maliyeti × satış fiyatı', sens.grid.margin, 'pct1');
+    put(D, dr, 0, { v: 'Tornado — her girdi ±%10 (kâr, ' + cur + ')', s: st.sec }); fillRow(D, dr, 1, 5, st.sec); dr++;
+    ['Girdi', '−%10 değeri', '+%10 değeri', 'Kâr (−%10)', 'Kâr (+%10)', 'Oynama'].forEach(function (t, i) { put(D, dr, i, { v: t, s: st.hdr }); });
+    dr++;
+    sens.tornado.forEach(function (t) {
+      const vf = t.id === 'rate' || t.id === 'presale' ? 'pct1' : t.id === 'months' ? 'int' : t.id === 'land' ? 'int' : 'dec2';
+      put(D, dr, 0, { v: t.label, s: st.calc });
+      put(D, dr, 1, { v: t.lowValue, s: S(st.stat, vf) }); put(D, dr, 2, { v: t.highValue, s: S(st.stat, vf) });
+      put(D, dr, 3, { v: t.low, s: S(st.stat, 'int') }); put(D, dr, 4, { v: t.high, s: S(st.stat, 'int') });
+      put(D, dr, 5, { v: t.swing, s: S(st.stat, 'int') });
+      dr++;
+    });
+    put(D, dr + 1, 0, { v: 'Fiyat / maliyet için değer = çarpan (1,00 = mevcut); arsa, faiz, süre, ön satış için gerçek değer.', s: st.dim });
+    D.cols = [{ w: 26 }, { w: 18 }, { w: 18 }, { w: 18 }, { w: 18 }, { w: 18 }, { w: 4 }, { w: 4 }];
+    D.tab = '999999';
+
+    const order = ['ozet', 'va', 'boq', 'gelir', 'nakit', 'duy'];
+    return {
+      title: 'Maliyet ve Fizibilite' + (meta.name ? ' — ' + meta.name : ''),
+      author: meta.author || 'Mimari Tasarım Asistanı',
+      sheets: order.map(function (k) { return sheets[k]; }),
+    };
+  };
+})();
+
+/* ==========================================================================
    38-lib-kent-clip.js — serbest biçimli alan için geometri (App.kentClip)
    --------------------------------------------------------------------------
    Veri motoru dikdörtgen indirir; kullanıcı çerçeveyi serbest çokgene (3–8 köşe) çevirdiyse
@@ -10989,7 +12163,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
      cur: id,                         // açık senaryo
      targets: { far, scr, floors, units, parkRatio, green, eff, mix: { '1+1': % … } },
      hideCtx: false,                  // proje sınırı içindeki mevcut (bağlam) binaları gizle
-     funcs: [{ id, label, color }]    // kullanıcının tanımladığı bina işlevleri (hazır işlevlere ek)
+     funcs: [{ id, label, color }],   // kullanıcının tanımladığı bina işlevleri (hazır işlevlere ek)
+     fiz: { a: App.cost varsayımları, meta: { name, by, org, no } }  // fizibilite (90-ctl-kent-fiz.js)
    }
    Nesne türleri (t): site · zone · bld · park · road · parking · tree · treeline · stat · ref · noise
    Ortak alanlar: id, t, name, pts ([[x, y], …] metre), lock, hide. Türlere özgü alanlar 85-ui-kent-dsn.js'te.
@@ -11037,6 +12212,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       case 'targets': return withK(next, Object.assign({}, k, { targets: Object.assign({}, k.targets, a.patch) }));
       case 'hideCtx': return withK(next, Object.assign({}, k, { hideCtx: !!a.on }));
       case 'funcs': return withK(next, Object.assign({}, k, { funcs: cleanFuncs(a.funcs) }));
+      case 'fiz': return withK(next, Object.assign({}, k, { fiz: cleanFiz(a.fiz) }));
       case 'scenNew': {
         const s = { id: uid('s'), name: a.name || 'Senaryo ' + (k.scen.length + 1), fav: false, objs: a.copy ? JSON.parse(JSON.stringify(cur(k).objs)) : (a.keepSite ? cur(k).objs.filter((o) => o.t === 'site' || o.t === 'ref' || o.t === 'stat').map((o) => JSON.parse(JSON.stringify(o))) : []) };
         return withK(next, Object.assign({}, k, { scen: k.scen.concat([s]), cur: s.id }));
@@ -11059,7 +12235,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   KD.toExt = function (project) {
     const k = project.kent;
     if (!k || !k.scen.some((s) => s.objs.length)) return {};
-    const out = { version: 1, origin: k.origin, current: k.cur, targets: k.targets, hideContext: !!k.hideCtx, functions: k.funcs || [], scenarios: k.scen.map((s) => ({ id: s.id, name: s.name, favourite: !!s.fav, objects: s.objs })) };
+    const out = { version: 1, origin: k.origin, current: k.cur, targets: k.targets, hideContext: !!k.hideCtx, functions: k.funcs || [], feasibility: k.fiz || null, scenarios: k.scen.map((s) => ({ id: s.id, name: s.name, favourite: !!s.fav, objects: s.objs })) };
     if (!App.autosaving) {
       out.images = {};
       k.scen.forEach((s) => s.objs.forEach((o) => { if (o.t === 'ref' && o.img && KD.imgs[o.img]) out.images[o.img] = KD.imgs[o.img]; }));
@@ -11079,6 +12255,12 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       .slice(0, 40).map((f) => ({ id: f.id, label: String(f.label || 'İşlev').slice(0, 40), color: HEX.test(f.color) ? f.color : '#C9B79C' }));
   }
   KD.cleanFuncs = cleanFuncs;
+  // fizibilite varsayımları (App.cost.clamp ile süzülür) ve rapor künyesi
+  function cleanFiz(f) {
+    if (!f || typeof f !== 'object' || !App.cost) return undefined;
+    const m = f.meta && typeof f.meta === 'object' ? f.meta : {}, s = (v) => String(v == null ? '' : v).slice(0, 80);
+    return { a: App.cost.clamp(f.a), meta: { name: s(m.name), by: s(m.by), org: s(m.org), no: s(m.no) } };
+  }
   function cleanObj(o) {
     if (!o || TYPES.indexOf(o.t) < 0) return null;
     const x = JSON.parse(JSON.stringify(o));
@@ -11101,7 +12283,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     if (!scen.length) return {};
     const tg = Object.assign(D.targetsDefault(), x.targets && typeof x.targets === 'object' ? x.targets : {});
     const o = x.origin && isFinite(x.origin.lat) && isFinite(x.origin.lon) ? { lat: Number(x.origin.lat), lon: Number(x.origin.lon) } : null;
-    return { kent: { v: 1, origin: o, scen: scen, cur: scen.some((s) => s.id === x.current) ? x.current : scen[0].id, targets: tg, hideCtx: !!x.hideContext, funcs: cleanFuncs(x.functions) } };
+    return { kent: { v: 1, origin: o, scen: scen, cur: scen.some((s) => s.id === x.current) ? x.current : scen[0].id, targets: tg, hideCtx: !!x.hideContext, funcs: cleanFuncs(x.functions), fiz: cleanFiz(x.feasibility) } };
   });
 
   /* ---------------- referans görsel deposu (IndexedDB) ---------------- */
@@ -11176,7 +12358,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     colorBy: 'func',       // binaları renklendir: func · floors · height · typ · lvl · none
     labels: true, plans: true, cores: true, snap: true, snapPx: 10, coords: false, keys: false,
     noise: true,           // yol gürültü bantları
-    bshape: 'serbest',     // bina aracının hazır biçimi (37-lib-kent-dsn.js SHAPES)
+    bshape: 'serbest',
+    fz: { open: false },   // fizibilite raporu önizlemesi     // bina aracının hazır biçimi (37-lib-kent-dsn.js SHAPES)
     terrain: true, exag: 1, contours: true, slope: false, // arazi: 3B kotlu zemin, düşey abartma, 2B eş yükselti eğrileri, eğim haritası
     cmp: [], cmpBase: null, diff: false, // senaryo karşılaştırma
     sim: { kind: 'shadow', season: 'ilkbahar', m: 3, d: 20, h: 12, h0: 8, h1: 18, step: 0.5, tz: null, run: 0 },
@@ -19487,6 +20670,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       App.kentDesign ? ui.section('Tasarım', h('div', { class: 'sec-box' },
         h('div', { class: 'kent-exp' },
           h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn, title: 'İstatistikler, hedefler, bina listesi, daire karması', onclick: () => c.kentStatsXlsx() }, h('b', {}, 'Excel'), h('span', {}, 'istatistik')),
+          h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn || !c.kentFizPdf, title: 'Ön fizibilite raporu: A4, resmî biçim, diyagramlı', onclick: () => c.kentFizPdf() }, h('b', {}, 'PDF'), h('span', {}, 'fizibilite')),
+          h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn || !c.kentFizXlsx, title: 'Maliyet, gelir ve nakit akışı (formüllü)', onclick: () => c.kentFizXlsx() }, h('b', {}, 'Excel'), h('span', {}, 'fizibilite')),
           h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn, title: 'Tasarım binaları: bina, kat ve kat kütleleri', onclick: () => c.kentIfc() }, h('b', {}, 'IFC'), h('span', {}, 'BIM · IFC4'))),
         note(dsn ? 'Aşağıdaki pafta (SVG, PDF, PNG), DXF, GeoJSON ve 3B (OBJ, SketchUp, STL) çıktıları açık senaryonun tasarımını da içerir; yıkılan mevcut binalar çıkarılır.' : 'Tasarım sekmesinde nesne çizince burada Excel ve IFC çıktısı açılır.')), null, 'kexp-dsn') : null,
       ui.section('Dışa aktar', h('div', { class: 'sec-box' },
@@ -19512,10 +20697,11 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       { id: 'tasarim', label: 'Tasarım' },
       { id: 'istat', label: 'İstatistik' },
       { id: 'sim', label: 'Simülasyon' },
+      { id: 'fiz', label: 'Fizibilite' },
       { id: 'aktar', label: 'Dışa aktar' },
     ], k.tab, (id) => { c.kentSet({ tab: id }); if ((id === 'tasarim' || id === 'istat') && k.view !== 'tasarim' && k.view !== 'model') c.kentView('tasarim'); });
     const KU = ui.kentDsn;
-    const body = k.tab === 'gorunum' ? gorunumTab(state, k) : k.tab === 'aktar' ? aktarTab(state, k) : k.tab === 'tasarim' && KU ? KU.tasarimTab(state) : k.tab === 'istat' && KU ? KU.istatistikTab(state) : k.tab === 'sim' && KU ? KU.simTab(state) : konumTab(state, k);
+    const body = k.tab === 'gorunum' ? gorunumTab(state, k) : k.tab === 'aktar' ? aktarTab(state, k) : k.tab === 'tasarim' && KU ? KU.tasarimTab(state) : k.tab === 'istat' && KU ? KU.istatistikTab(state) : k.tab === 'sim' && KU ? KU.simTab(state) : k.tab === 'fiz' && ui.kentFiz ? ui.kentFiz.tab(state) : konumTab(state, k);
     return ui.sideShell('sb-kent', 'Kent dokusu paneli', tabs, body);
   };
 
@@ -19587,6 +20773,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
       ui.kentAi ? h('div', { key: 'kv-ai', class: 'ka-wrap' }, ui.kentAi.panel(state)) : null,
       ui.kentRender ? h('div', { key: 'kv-rn', class: 'ka-wrap' }, ui.kentRender.viewer(state), ui.kentRender.panel(state)) : null,
+      ui.kentFiz ? h('div', { key: 'kv-fz', class: 'ka-wrap' }, ui.kentFiz.viewer(state)) : null,
       overlay);
 
     const m = has ? rt.data.meta : null;
@@ -22435,6 +23622,500 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 })();
 
 /* ==========================================================================
+   90-ctl-kent-fiz.js — Kent Dokusu fizibilite: senaryo → yapılaşma parametreleri → maliyet / gelir / finansman
+   --------------------------------------------------------------------------
+   • Girdi: açık senaryonun istatistikleri (D.stats: proje alanı, taban, brüt, net, emsal, TAKS, kat, daire karması,
+     otopark) ve bina geometrisi (çevre, cephe, ticari alan, bodrum otopark). Hesap: App.cost (38-lib-b-cost.js,
+     yapı tasarımı modülünün maliyet motoru: metraj, dolaylı giderler, arsa, finansman, gelir, NPV, IRR, başabaş,
+     kalıntı arsa değeri, duyarlılık, formüllü Excel).
+   • Varsayımlar ve rapor künyesi project.kent.fiz'de saklanır (geri al, JSON).
+   • Grafikler tek kaynaktan iki biçimde çizilir: uygulama (CSS sınıfları, açık / koyu tema) ve rapor (onaltılık renk,
+     gömülü yazı tipi). Rapor A4 dikey SVG sayfalarıdır; önizleme ekranda, PDF motorda (report.js) üretilir.
+   • Varsayılan fiyatlar ÖRNEKTİR; rapor ve ekran bunu açıkça yazar.
+   ========================================================================== */
+(function () {
+  const App = window.App;
+  const ctl = App.ctl;
+  const kent = App.kent;
+  const rt = kent.rt;
+  const KD = App.kentDesign;
+  const D = App.kentDsn;
+  const G = D.G;
+  const C = App.cost;
+  if (!C) return;
+  const st = () => App.store.get();
+  const K = () => kent.of(st());
+  const P = () => KD.of(st().project);
+  const scen = () => KD.cur(P());
+
+  const nf = (v, d) => (v == null || !isFinite(v) ? '—' : Number(v).toLocaleString('tr-TR', { minimumFractionDigits: d || 0, maximumFractionDigits: d || 0 }));
+  const pct = (v, d) => (v == null || !isFinite(v) ? '—' : '%' + nf(v * 100, d == null ? 1 : d));
+  const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // para: tabloda tam, özet kutucuklarında kısaltılmış (bin / mn / mlr)
+  function money(v, cur) { return v == null || !isFinite(v) ? '—' : nf(Math.round(v)) + ' ' + (cur || 'TL'); }
+  function moneyS(v, cur) {
+    if (v == null || !isFinite(v)) return '—';
+    const a = Math.abs(v), s = v < 0 ? '−' : '';
+    const t = a >= 1e9 ? nf(a / 1e9, 2) + ' mlr' : a >= 1e6 ? nf(a / 1e6, 1) + ' mn' : a >= 1e3 ? nf(a / 1e3, 0) + ' bin' : nf(a);
+    return s + t + ' ' + (cur || 'TL');
+  }
+  kent.fizFmt = { nf: nf, pct: pct, money: money, moneyS: moneyS };
+
+  /* ---------------- veri ---------------- */
+  const SEC = { prices: 'birim fiyatlar', preset: 'kalite', soft: 'dolaylı giderler', land: 'arsa', sales: 'satış', finance: 'finansman', targetMargin: 'hedef marj' };
+  kent.fizSec = SEC;
+  const FIZ0 = () => ({ a: C.defaults(), meta: { name: '', by: '', org: '', no: '' } });
+  function fizOf() { const f = P().fiz; return f && f.a ? f : FIZ0(); }
+  kent.fizOf = fizOf;
+  ctl.kentFizSet = function (fn) {
+    const f = fizOf(), a = JSON.parse(JSON.stringify(f.a)), m = Object.assign({}, f.meta);
+    fn(a, m);
+    App.ctl.dispatch({ type: 'KD', op: 'fiz', fiz: { a: C.clamp(a), meta: m } });
+  };
+  ctl.kentFizReset = function () { App.ctl.dispatch({ type: 'KD', op: 'fiz', fiz: { a: C.defaults(), meta: fizOf().meta } }); };
+
+  // senaryodan maliyet motorunun tasarım özeti
+  function designOf(sc) {
+    const kp = P(), objs = sc.objs.filter((o) => !o.hide);
+    const s = D.stats(sc.objs, { targets: kp.targets, area: rt.data ? (rt.data.meta.polyArea || rt.data.meta.w * rt.data.meta.h) : 0 });
+    const B = objs.filter((o) => o.t === 'bld' && o.lvl !== 'context');
+    let per = 0, fac = 0, com = 0, maxF = 0;
+    B.forEach((b) => {
+      const fa = G.footArea(b), f = Math.max(1, b.floors || 1), L = G.len(b.pts, true) + (b.holes || []).reduce((t, hh) => t + G.len(hh, true), 0);
+      per += L; fac += L * D.heightOf(b); maxF = Math.max(maxF, f);
+      const fn = b.func || 'konut';
+      if (fn === 'karma') com += fa; else if (fn !== 'konut') com += fa * f;
+    });
+    let bas = 0;
+    objs.filter((o) => o.t === 'parking').forEach((o) => { const p = Object.assign(D.parkDefaults(), o.park || {}); if (p.kind === 'bodrum') bas += G.area(o.pts) * Math.max(1, p.levels || 1); });
+    const byType = {}, unitAreas = {};
+    D.UNIT_TYPES.forEach((u) => { const n = Math.round(s.byType[u.id] || 0); if (n > 0) { byType[u.label || u.id] = n; unitAreas[u.label || u.id] = (u.min + u.max) / 2; } });
+    const grossSum = Object.keys(byType).reduce((t, k) => t + byType[k] * unitAreas[k], 0);
+    const d = {
+      parcelArea: s.siteArea, built: s.gfa, basementArea: bas, floors: Math.max(1, Math.round(s.floors || 1)), height: s.height, footprint: s.foot,
+      unitTotals: { total: s.units, byType: byType, grossSum: grossSum, avgGross: s.units ? grossSum / s.units : 0 }, unitAreas: unitAreas,
+      groundCommercialArea: com, parkingCap: s.spots, parkingNeed: s.spotsNeed, openArea: Math.max(0, s.siteArea - s.foot), perimeter: per, facadeArea: fac,
+    };
+    return { d: d, s: s, B: B, maxF: maxF };
+  }
+  let cache = { key: null, val: null };
+  // tam hesap (senaryo ve varsayımlar değişmedikçe önbellekten)
+  kent.fizCalc = function () {
+    const sc = scen(), f = fizOf(), key = JSON.stringify([sc.id, sc.objs, f.a, P().targets, rt.data ? rt.data.meta.w : 0]);
+    if (cache.key === key) return cache.val;
+    const x = designOf(sc), a = C.clamp(f.a);
+    let res = null, sens = null, err = null;
+    try { res = C.compute(x.d, a); sens = C.sensitivity(x.d, a); } catch (e) { err = e; }
+    const val = { sc: sc, d: x.d, s: x.s, B: x.B, maxF: x.maxF, a: a, meta: f.meta, res: res, sens: sens, err: err, ok: !!res && x.d.built > 0 };
+    cache = { key: key, val: val };
+    return val;
+  };
+
+  /* ================= grafikler (SVG dizgesi) =================
+     mode 'app': sınıflar (styles.shared.css, açık / koyu), mode 'print': onaltılık renk ve gömülü yazı tipi.
+     Palet: dataviz varsayılanı (mavi, turuncu, su yeşili, sarı); metin hep metin rengindedir, seri rengi değil. */
+  const HEX = { s1: '#257de0', s2: '#f47230', s3: '#00b894', s4: '#f2a600', ink: '#191919', ink2: '#666666', grid: '#e3e3e3', base: '#9a9a9a', surf: '#ffffff', soft: '#f4f6f9' };
+  const FF = "DejaVuSans, 'DejaVu Sans', Arial, sans-serif";
+  function paint(mode) {
+    const pr = mode === 'print';
+    return {
+      fill: (r, hex) => (hex ? ' fill="' + hex + '"' : pr ? ' fill="' + HEX[r] + '"' : ' class="kfz-f-' + r + '"'),
+      stroke: (r, w, dash) => (pr ? ' fill="none" stroke="' + HEX[r] + '"' : ' fill="none" class="kfz-k-' + r + '"') + ' stroke-width="' + (w || 1) + '"' + (dash ? ' stroke-dasharray="' + dash + '"' : ''),
+      text: (r, size, weight, anchor) => (pr ? ' fill="' + HEX[r] + '" font-family="' + FF + '"' : ' class="kfz-t-' + r + '"') + ' font-size="' + size + '"' + (weight ? ' font-weight="' + weight + '"' : '') + (anchor ? ' text-anchor="' + anchor + '"' : ''),
+    };
+  }
+  const tip = (t) => '<title>' + esc(t) + '</title>';
+  // yatay çubuk listesi: [{ label, value, color?, note? }]; tek seri → gösterge yok, değer satır sonunda
+  function hbars(items, o) {
+    const p = paint(o.mode), W = o.w, fs = o.fs || 11, row = o.row || fs * 2.1, lw = o.lw || W * 0.36, vw = o.vw || W * 0.2, bw = W - lw - vw - 6;
+    const max = Math.max(1e-9, ...items.map((x) => Math.abs(x.value)));
+    let s = '';
+    items.forEach((x, i) => {
+      const y = i * row, w = Math.max(x.value > 0 ? 1.5 : 0, Math.abs(x.value) / max * bw);
+      s += '<text x="0" y="' + (y + row * 0.62) + '"' + p.text('ink', fs) + '>' + esc(x.label) + '</text>';
+      s += '<rect x="' + lw + '" y="' + (y + row * 0.22) + '" width="' + w.toFixed(2) + '" height="' + (row * 0.56).toFixed(2) + '" rx="' + Math.min(2, row * 0.12) + '"' + p.fill(o.role || 's1', x.color) + '>' + tip(x.label + ': ' + o.fmt(x.value)) + '</rect>';
+      s += '<text x="' + W + '" y="' + (y + row * 0.62) + '"' + p.text('ink2', fs * 0.92, null, 'end') + '>' + esc(o.fmt(x.value)) + (x.note ? ' · ' + esc(x.note) : '') + '</text>';
+    });
+    return { svg: s, h: items.length * row };
+  }
+  // hedefle karşılaştırma (madde grafiği): çubuk = gerçekleşen, dikey çizgi = hedef
+  function bullets(rows, o) {
+    const p = paint(o.mode), W = o.w, fs = o.fs || 11, row = o.row || fs * 2.4, lw = W * 0.3, vw = W * 0.24, bw = W - lw - vw - 6;
+    let s = '';
+    rows.forEach((r, i) => {
+      const y = i * row, max = Math.max(r.value, r.target || 0) * 1.15 || 1, w = r.value / max * bw, tx = lw + (r.target || 0) / max * bw;
+      s += '<text x="0" y="' + (y + row * 0.6) + '"' + p.text('ink', fs) + '>' + esc(r.label) + '</text>';
+      s += '<rect x="' + lw + '" y="' + (y + row * 0.3) + '" width="' + bw + '" height="' + (row * 0.4) + '" rx="1.5"' + p.fill('soft') + '/>';
+      s += '<rect x="' + lw + '" y="' + (y + row * 0.3) + '" width="' + Math.max(0.5, w).toFixed(2) + '" height="' + (row * 0.4) + '" rx="1.5"' + p.fill(r.ok === false ? 's2' : 's1') + '>' + tip(r.label + ': ' + r.fmt(r.value) + (r.target ? ' · hedef ' + r.fmt(r.target) : '')) + '</rect>';
+      if (r.target) s += '<line x1="' + tx.toFixed(2) + '" x2="' + tx.toFixed(2) + '" y1="' + (y + row * 0.16) + '" y2="' + (y + row * 0.84) + '"' + p.stroke('ink', Math.max(1, fs * 0.16)) + '/>';
+      s += '<text x="' + W + '" y="' + (y + row * 0.6) + '"' + p.text('ink2', fs * 0.92, null, 'end') + '>' + esc(r.fmt(r.value) + (r.target ? ' / ' + r.fmt(r.target) : '')) + '</text>';
+    });
+    return { svg: s, h: rows.length * row };
+  }
+  // gruplu dikey çubuk: iki seri (gerçekleşen / hedef), gösterge ve seçili etiketler
+  function groupBars(cats, series, o) {
+    const p = paint(o.mode), W = o.w, H = o.h, fs = o.fs || 11, top = fs * 2.2, bot = fs * 1.8, ph = H - top - bot;
+    const max = Math.max(1e-9, ...series.flatMap((sr) => sr.values));
+    const gw = W / cats.length, bw = Math.min(gw * 0.34, fs * 2.4);
+    let s = '';
+    // gösterge
+    let lx = 0;
+    series.forEach((sr) => { s += '<rect x="' + lx + '" y="' + (fs * 0.25) + '" width="' + fs * 0.8 + '" height="' + fs * 0.8 + '" rx="1"' + p.fill(sr.role) + '/><text x="' + (lx + fs * 1.1) + '" y="' + fs + '"' + p.text('ink2', fs * 0.9) + '>' + esc(sr.name) + '</text>'; lx += fs * 1.6 + sr.name.length * fs * 0.55; });
+    s += '<line x1="0" x2="' + W + '" y1="' + (top + ph) + '" y2="' + (top + ph) + '"' + p.stroke('base', 0.8) + '/>';
+    cats.forEach((c, i) => {
+      const cx = i * gw + gw / 2;
+      series.forEach((sr, j) => {
+        const v = sr.values[i], hh = v / max * ph, x = cx + (j - series.length / 2) * (bw + 1) + 0.5;
+        s += '<rect x="' + x.toFixed(2) + '" y="' + (top + ph - hh).toFixed(2) + '" width="' + bw.toFixed(2) + '" height="' + Math.max(0, hh).toFixed(2) + '" rx="1.2"' + p.fill(sr.role) + '>' + tip(c + ' · ' + sr.name + ': ' + o.fmt(v)) + '</rect>';
+        if (j === 0) s += '<text x="' + (x + bw / 2).toFixed(2) + '" y="' + (top + ph - hh - fs * 0.35).toFixed(2) + '"' + p.text('ink2', fs * 0.8, null, 'middle') + '>' + esc(o.fmt(v)) + '</text>';
+      });
+      s += '<text x="' + cx.toFixed(2) + '" y="' + (top + ph + fs * 1.3) + '"' + p.text('ink', fs * 0.9, null, 'middle') + '>' + esc(c) + '</text>';
+    });
+    return { svg: s, h: H };
+  }
+  // aylık net nakit: artı mavi, eksi turuncu (kutupluluk); sıfır çizgisi; 6 ayda bir etiket
+  function cashBars(vals, o) {
+    const p = paint(o.mode), W0 = o.w, H = o.h, fs = o.fs || 11, top = fs * 0.6, bot = fs * 1.7, ph = H - top - bot, n = vals.length, W = W0 - fs * 5.5;
+    const mx = Math.max(1e-9, ...vals.map(Math.abs)), pmax = Math.max(0, ...vals), nmax = Math.max(0, ...vals.map((v) => -v));
+    const span = (pmax + nmax) || mx, y0 = top + ph * pmax / span, bw = W / n;
+    let s = '';
+    vals.forEach((v, i) => {
+      const hh = Math.abs(v) / span * ph, x = i * bw + bw * 0.12;
+      s += '<rect x="' + x.toFixed(2) + '" y="' + (v >= 0 ? y0 - hh : y0).toFixed(2) + '" width="' + Math.max(0.4, bw * 0.76).toFixed(2) + '" height="' + Math.max(0.2, hh).toFixed(2) + '" rx="' + Math.min(1, bw * 0.2).toFixed(2) + '"' + p.fill(v >= 0 ? 's1' : 's2') + '>' + tip('Ay ' + i + ': ' + o.fmt(v)) + '</rect>';
+      if (i % 6 === 0) s += '<text x="' + (i * bw + bw / 2).toFixed(2) + '" y="' + (H - fs * 0.4) + '"' + p.text('ink2', fs * 0.8, null, 'middle') + '>' + i + '</text>';
+    });
+    s += '<line x1="0" x2="' + W + '" y1="' + y0.toFixed(2) + '" y2="' + y0.toFixed(2) + '"' + p.stroke('base', 0.8) + '/>';
+    s += '<text x="' + W0 + '" y="' + (top + fs * 0.7) + '"' + p.text('ink2', fs * 0.8, null, 'end') + '>' + esc(o.fmt(pmax)) + '</text><text x="' + W0 + '" y="' + (top + ph) + '"' + p.text('ink2', fs * 0.8, null, 'end') + '>' + esc(o.fmt(-nmax)) + '</text>';
+    return { svg: s, h: H };
+  }
+  // kümülatif nakit (tek çizgi), sıfır çizgisi, en düşük nokta = en yüksek finansman ihtiyacı
+  function cumLine(vals, o) {
+    const p = paint(o.mode), W = o.w, H = o.h, fs = o.fs || 11, top = fs * 1.2, bot = fs * 2.8, ph = H - top - bot, n = vals.length;
+    const mn = Math.min(0, ...vals), mx = Math.max(0, ...vals), sp = (mx - mn) || 1;
+    const X = (i) => (n > 1 ? i / (n - 1) * W : 0), Y = (v) => top + (mx - v) / sp * ph;
+    let d = '', im = 0;
+    vals.forEach((v, i) => { d += (i ? 'L' : 'M') + X(i).toFixed(2) + ' ' + Y(v).toFixed(2); if (v < vals[im]) im = i; });
+    let s = '<line x1="0" x2="' + W + '" y1="' + Y(0).toFixed(2) + '" y2="' + Y(0).toFixed(2) + '"' + p.stroke('base', 0.8) + '/>';
+    s += '<path d="' + d + '"' + p.stroke('s1', Math.max(1.2, fs * 0.17)) + ' stroke-linejoin="round"/>';
+    s += '<circle cx="' + X(im).toFixed(2) + '" cy="' + Y(vals[im]).toFixed(2) + '" r="' + (fs * 0.35) + '"' + p.fill('s2') + '>' + tip('En düşük: ay ' + im + ' · ' + o.fmt(vals[im])) + '</circle>';
+    s += '<text x="' + Math.max(fs * 7, Math.min(W - fs * 7, X(im))).toFixed(2) + '" y="' + Math.min(H - bot + fs * 0.2, Y(vals[im]) + fs * 1.4).toFixed(2) + '"' + p.text('ink2', fs * 0.82, null, 'middle') + '>en yüksek finansman · ay ' + im + ' · ' + esc(o.fmt(vals[im])) + '</text>';
+    s += '<text x="' + W + '" y="' + (Y(vals[n - 1]) - fs * 0.5).toFixed(2) + '"' + p.text('ink', fs * 0.85, 'bold', 'end') + '>' + esc(o.fmt(vals[n - 1])) + '</text>';
+    for (let i = 0; i < n; i += 6) s += '<text x="' + X(i).toFixed(2) + '" y="' + (H - fs * 0.4) + '"' + p.text('ink2', fs * 0.8, null, 'middle') + '>' + i + '</text>';
+    return { svg: s, h: H };
+  }
+  // duyarlılık (kasırga): ±%10 değişimin kâra etkisi; azalış turuncu, artış mavi, taban çizgisi ortada
+  function tornado(rows, o) {
+    const p = paint(o.mode), W = o.w, fs = o.fs || 11, row = fs * 2.1, lw = W * 0.3, bw = W - lw, base = rows.length ? rows[0].base : 0;
+    const sp = Math.max(1e-9, ...rows.flatMap((r) => [Math.abs(r.low - base), Math.abs(r.high - base)]));
+    const cx = lw + bw / 2, k = (bw / 2 - fs * 4) / sp;
+    let s = '';
+    rows.forEach((r, i) => {
+      const y = i * row;
+      s += '<text x="0" y="' + (y + row * 0.62) + '"' + p.text('ink', fs) + '>' + esc(r.label) + '</text>';
+      [[r.low, '−%10'], [r.high, '+%10']].forEach((q) => {
+        const dv = q[0] - base, w = Math.abs(dv) * k, x = dv >= 0 ? cx : cx - w;
+        s += '<rect x="' + x.toFixed(2) + '" y="' + (y + row * 0.2) + '" width="' + Math.max(0.3, w).toFixed(2) + '" height="' + (row * 0.6) + '" rx="1"' + p.fill(dv >= 0 ? 's1' : 's2') + '>' + tip(r.label + ' ' + q[1] + ': kâr ' + o.fmt(q[0]) + ' (' + (dv >= 0 ? '+' : '') + o.fmt(dv) + ')') + '</rect>';
+        s += '<text x="' + (dv >= 0 ? cx + Math.max(w, 0) + fs * 0.8 : cx - w - fs * 0.8).toFixed(2) + '" y="' + (y + row * 0.62) + '"' + p.text('ink2', fs * 0.8, null, dv >= 0 ? 'start' : 'end') + '>' + (dv >= 0 ? '+' : '') + esc(o.fmt(dv)) + '</text>';
+      });
+    });
+    s += '<line x1="' + cx + '" x2="' + cx + '" y1="0" y2="' + rows.length * row + '"' + p.stroke('base', 0.8) + '/>';
+    return { svg: s, h: rows.length * row };
+  }
+  kent.fizCharts = { hbars: hbars, bullets: bullets, groupBars: groupBars, cashBars: cashBars, cumLine: cumLine, tornado: tornado, paint: paint, HEX: HEX };
+
+  /* ---------------- grafik verileri (ekran ve rapor ortak) ---------------- */
+  kent.fizData = function (F) {
+    const r = F.res, s = F.s, tg = P().targets, cur = F.a.currency;
+    const funcs = kent.funcList ? kent.funcList() : D.FUNCS;
+    const byF = funcs.filter((f) => s.byFunc[f.id]).map((f) => ({ label: f.label, value: s.byFunc[f.id], color: f.color, note: pct(s.byFunc[f.id] / (s.gfa || 1), 0) }));
+    const mixTot = D.UNIT_TYPES.reduce((t, u) => t + (Number(tg.mix[u.id]) || 0), 0) || 1, uTot = Object.keys(s.byType).reduce((t, k) => t + s.byType[k], 0) || 1;
+    const mix = { cats: D.UNIT_TYPES.map((u) => u.label || u.id), real: D.UNIT_TYPES.map((u) => (s.byType[u.id] || 0) / uTot * 100), target: D.UNIT_TYPES.map((u) => (Number(tg.mix[u.id]) || 0) / mixTot * 100) };
+    const bul = [
+      { label: 'Emsal (KAKS)', value: s.far, target: tg.far, fmt: (v) => nf(v, 2), ok: !tg.far || s.far <= tg.far * 1.001 },
+      { label: 'TAKS', value: s.scr, target: tg.scr, fmt: (v) => nf(v, 2), ok: !tg.scr || s.scr <= tg.scr * 1.001 },
+      { label: 'Ortalama kat', value: s.floors, target: tg.floors, fmt: (v) => nf(v, 1) },
+      { label: 'Yeşil alan oranı', value: s.green, target: tg.green, fmt: (v) => pct(v, 0), ok: !tg.green || s.green >= tg.green * 0.999 },
+      { label: 'Otopark / daire', value: s.ratio, target: tg.parkRatio, fmt: (v) => nf(v, 2), ok: !tg.parkRatio || !s.units || s.ratio >= tg.parkRatio * 0.999 },
+    ];
+    if (!r) return { byF: byF, mix: mix, bul: bul };
+    const sub = C.groupSubtotals(r.boq);
+    const costs = Object.keys(C.GROUPS).map((g) => ({ label: C.GROUPS[g], value: sub[g] || 0 }))
+      .concat(r.softItems.map((x) => ({ label: x.label, value: x.amount })))
+      .concat([{ label: 'Arsa ve tapu harcı', value: r.land + r.landTax }, { label: 'Finansman', value: r.finance }]).filter((x) => x.value > 0.5);
+    const rev = r.revenue.rows.map((x) => ({ label: x.type + ' (' + nf(x.count) + ')', value: x.amount }))
+      .concat(r.revenue.commercial > 0 ? [{ label: 'Ticari ve diğer', value: r.revenue.commercial }] : [])
+      .concat(r.revenue.parking > 0 ? [{ label: 'Otopark (' + nf(r.revenue.stalls) + ')', value: r.revenue.parking }] : []);
+    return { byF: byF, mix: mix, bul: bul, costs: costs, rev: rev, cash: r.cash, cur: cur, tornado: F.sens ? F.sens.tornado : [] };
+  };
+
+  /* ================= rapor sayfaları (A4, mm) ================= */
+  const PW = 210, PH = 297, ML = 18, MR = 18, CW = PW - ML - MR;
+  function wrap(t, maxW, fs) { const per = Math.max(8, Math.floor(maxW / (fs * 0.53))), out = []; String(t).split('\n').forEach((para) => { let line = ''; para.split(' ').forEach((w) => { if ((line + ' ' + w).trim().length > per) { if (line) out.push(line); line = w; } else line = (line + ' ' + w).trim(); }); out.push(line); }); return out; }
+  function textBlock(x, y, t, maxW, fs, role, weight) { const p = paint('print'), L = wrap(t, maxW, fs); return { svg: L.map((l, i) => '<text x="' + x + '" y="' + (y + i * fs * 1.45) + '"' + p.text(role || 'ink', fs, weight) + '>' + esc(l) + '</text>').join(''), h: L.length * fs * 1.45 }; }
+  // tablo: cols [{ t, w (mm), a: 'l'|'r' }], rows [[...]] ; bold: satır dizinleri; dönen { svg, h }
+  function table(x, y, cols, rows, o) {
+    o = o || {};
+    const p = paint('print'), fs = o.fs || 2.9, rh = o.rh || 5.4, bold = new Set(o.bold || []);
+    let s = '', yy = y;
+    s += '<rect x="' + x + '" y="' + yy + '" width="' + cols.reduce((t, c) => t + c.w, 0) + '" height="' + rh + '" fill="#eef2f8"/>';
+    let cx = x;
+    cols.forEach((c) => { s += '<text x="' + (c.a === 'r' ? cx + c.w - 1.5 : cx + 1.5) + '" y="' + (yy + rh * 0.68) + '"' + p.text('ink', fs * 0.95, 'bold', c.a === 'r' ? 'end' : null) + '>' + esc(c.t) + '</text>'; cx += c.w; });
+    yy += rh;
+    rows.forEach((r, i) => {
+      if (i % 2 === 1) s += '<rect x="' + x + '" y="' + yy + '" width="' + cols.reduce((t, c) => t + c.w, 0) + '" height="' + rh + '" fill="#f8f9fb"/>';
+      cx = x;
+      cols.forEach((c, j) => { s += '<text x="' + (c.a === 'r' ? cx + c.w - 1.5 : cx + 1.5) + '" y="' + (yy + rh * 0.68) + '"' + p.text('ink', fs, bold.has(i) ? 'bold' : null, c.a === 'r' ? 'end' : null) + '>' + esc(r[j]) + '</text>'; cx += c.w; });
+      yy += rh;
+    });
+    s += '<line x1="' + x + '" x2="' + (x + cols.reduce((t, c) => t + c.w, 0)) + '" y1="' + yy + '" y2="' + yy + '" stroke="#c9ced6" stroke-width="0.3"/>';
+    return { svg: s, h: yy - y };
+  }
+  function heading(y, no, t) { const p = paint('print'); return '<text x="' + ML + '" y="' + y + '"' + p.text('ink', 4.6, 'bold') + '>' + esc((no ? no + '. ' : '') + t) + '</text><line x1="' + ML + '" x2="' + (PW - MR) + '" y1="' + (y + 2) + '" y2="' + (y + 2) + '" stroke="#257de0" stroke-width="0.5"/>'; }
+  function sub(y, t) { const p = paint('print'); return '<text x="' + ML + '" y="' + y + '"' + p.text('ink', 3.4, 'bold') + '>' + esc(t) + '</text>'; }
+  function frame(F, n, N, body) {
+    const p = paint('print'), today = F.date;
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297"><rect width="210" height="297" fill="#ffffff"/>' +
+      '<text x="' + ML + '" y="11"' + p.text('ink2', 2.6) + '>ÖN FİZİBİLİTE RAPORU · ' + esc(F.title) + '</text>' +
+      '<text x="' + (PW - MR) + '" y="11"' + p.text('ink2', 2.6, null, 'end') + '>' + esc(F.reportNo) + '</text>' +
+      '<line x1="' + ML + '" x2="' + (PW - MR) + '" y1="13" y2="13" stroke="#c9ced6" stroke-width="0.3"/>' + body +
+      '<line x1="' + ML + '" x2="' + (PW - MR) + '" y1="283" y2="283" stroke="#c9ced6" stroke-width="0.3"/>' +
+      '<text x="' + ML + '" y="288"' + p.text('ink2', 2.4) + '>archtools · Kent Dokusu · ' + esc(today) + ' · ' + esc(F.assume) + '</text>' +
+      '<text x="' + (PW - MR) + '" y="288"' + p.text('ink2', 2.4, null, 'end') + '>Sayfa ' + n + ' / ' + N + '</text></svg>';
+  }
+  function kpiBoxes(x, y, items, cols, bw, bh) {
+    const p = paint('print');
+    let s = '';
+    items.forEach((it, i) => {
+      const cx = x + (i % cols) * (bw + 3), cy = y + Math.floor(i / cols) * (bh + 3);
+      s += '<rect x="' + cx + '" y="' + cy + '" width="' + bw + '" height="' + bh + '" rx="2" fill="#f4f6f9" stroke="#dfe4eb" stroke-width="0.3"/>';
+      s += '<text x="' + (cx + 3) + '" y="' + (cy + 5.2) + '"' + p.text('ink2', 2.5) + '>' + esc(it[0]) + '</text>';
+      s += '<text x="' + (cx + 3) + '" y="' + (cy + 11.5) + '"' + p.text('ink', 4.4, 'bold') + '>' + esc(it[1]) + '</text>';
+      if (it[2]) s += '<text x="' + (cx + 3) + '" y="' + (cy + 15.6) + '"' + p.text('ink2', 2.3) + '>' + esc(it[2]) + '</text>';
+    });
+    return s;
+  }
+  // vaziyet planı: tasarım nesneleri kutuya ölçekli; kuzey oku ve çizgisel ölçek
+  function planSvg(objs, x, y, w, h) {
+    const vis = objs.filter((o) => !o.hide && o.pts && o.pts.length && o.t !== 'ref');
+    if (!vis.length) return '';
+    const b = G.bbox(vis.flatMap((o) => o.pts)), pad = 6, sc = Math.min((w - 2 * pad) / Math.max(1, b.x1 - b.x0), (h - 2 * pad) / Math.max(1, b.y1 - b.y0));
+    const ox = x + (w - (b.x1 - b.x0) * sc) / 2, oy = y + (h + (b.y1 - b.y0) * sc) / 2;
+    const T = (q) => (ox + (q[0] - b.x0) * sc).toFixed(2) + ' ' + (oy - (q[1] - b.y0) * sc).toFixed(2);
+    const path = (pts, cl) => 'M' + pts.map(T).join('L') + (cl ? 'Z' : '');
+    const lw = (m) => Math.max(0.15, m * sc).toFixed(2);
+    let s = '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="#fbfbf9" stroke="#dfe4eb" stroke-width="0.3"/>';
+    vis.filter((o) => o.t === 'zone').forEach((o) => { s += '<path d="' + path(o.pts, true) + '" fill="#f2e2b5" fill-opacity="0.5" stroke="#c98b1a" stroke-width="0.25" stroke-dasharray="1.2 0.8"/>'; });
+    vis.filter((o) => o.t === 'park').forEach((o) => { s += '<path d="' + path(o.pts, true) + '" fill="#b5d3a0" stroke="#5e8c4c" stroke-width="0.2"/>'; });
+    vis.filter((o) => o.t === 'parking').forEach((o) => { s += '<path d="' + path(o.pts, true) + '" fill="#d5d5d2" stroke="#8c8c88" stroke-width="0.2"/>'; const L = kent.dsnPark ? kent.dsnPark(o) : null; if (L && L.spots.length && sc > 0.25) s += '<path d="' + L.spots.map((q) => path(q, true)).join('') + '" fill="none" stroke="#ffffff" stroke-width="0.12"/>'; });
+    vis.filter((o) => o.t === 'road').forEach((o) => { s += '<path d="' + path(o.pts, false) + '" fill="none" stroke="#a9a9a6" stroke-width="' + lw(o.width || 7) + '" stroke-linecap="round" stroke-linejoin="round"/>'; });
+    vis.filter((o) => o.t === 'bld').forEach((o) => {
+      s += '<path d="' + path(o.pts, true) + (o.holes || []).map((hh) => path(hh, true)).join('') + '" fill-rule="evenodd" fill="' + (kent.dsnColor ? kent.dsnColor(o, 'func') : '#e9c46a') + '" stroke="#17181b" stroke-width="0.25"/>';
+      const c = G.centroid(o.pts);
+      if (o.lvl !== 'context') s += '<text x="' + T(c).split(' ')[0] + '" y="' + (parseFloat(T(c).split(' ')[1]) + 1) + '" font-family="' + FF + '" font-size="2.6" font-weight="bold" text-anchor="middle" fill="#17181b">' + o.floors + 'K</text>';
+    });
+    vis.filter((o) => o.t === 'tree' || o.t === 'treeline').forEach((o) => (o.t === 'tree' ? [o.pts[0]] : D.treeLine(o.pts, o.spacing)).forEach((q) => { const t = T(q).split(' '); s += '<circle cx="' + t[0] + '" cy="' + t[1] + '" r="' + Math.max(0.5, (o.h || 8) * 0.35 * sc).toFixed(2) + '" fill="#6e9b5a" fill-opacity="0.8"/>'; }));
+    vis.filter((o) => o.t === 'site').forEach((o) => { s += '<path d="' + path(o.pts, true) + '" fill="none" stroke="#17181b" stroke-width="0.45" stroke-dasharray="2.4 1.2"/>'; });
+    // kuzey oku ve ölçek çubuğu
+    s += '<g transform="translate(' + (x + w - 8) + ' ' + (y + 9) + ')"><path d="M0 -5L2.4 2.5L0 1.2L-2.4 2.5Z" fill="#17181b"/><text x="0" y="6.5" font-family="' + FF + '" font-size="2.6" text-anchor="middle" fill="#17181b">K</text></g>';
+    const nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((m) => m * sc >= w * 0.18) || 1000, bl = nice * sc;
+    s += '<g transform="translate(' + (x + 5) + ' ' + (y + h - 5) + ')"><rect x="0" y="-1.2" width="' + (bl / 2).toFixed(2) + '" height="1.2" fill="#17181b"/><rect x="' + (bl / 2).toFixed(2) + '" y="-1.2" width="' + (bl / 2).toFixed(2) + '" height="1.2" fill="#ffffff" stroke="#17181b" stroke-width="0.2"/><text x="0" y="-2.2" font-family="' + FF + '" font-size="2.4" fill="#17181b">0</text><text x="' + bl.toFixed(2) + '" y="-2.2" font-family="' + FF + '" font-size="2.4" text-anchor="end" fill="#17181b">' + nice + ' m</text></g>';
+    return s;
+  }
+
+  kent.fizPages = function (opt) {
+    opt = opt || {};
+    const F0 = kent.fizCalc();
+    if (!F0.ok) return [];
+    const k = K(), r = F0.res, s = F0.s, a = F0.a, cur = a.currency, m = F0.meta || {}, X = kent.fizData(F0), tg = P().targets, p = paint('print');
+    const date = new Date().toLocaleDateString('tr-TR', { day: '2-digit', month: 'long', year: 'numeric' });
+    const title = (m.name || k.name || F0.sc.name || 'Kentsel tasarım').slice(0, 70);
+    const changed = (r.changed || []).length > 0;
+    const F = { title: title, date: date, reportNo: m.no ? 'Rapor no: ' + m.no : '', assume: changed ? 'Kullanıcı varsayımları' : 'ÖRNEK varsayımlar' };
+    const o = P().origin || (rt.data && rt.data.meta) || { lat: k.lat, lon: k.lon };
+    const pages = [];
+    const M = (v) => money(v, cur), MS = (v) => moneyS(v, cur);
+
+    /* 1. kapak ve yönetici özeti */
+    {
+      let b = '';
+      b += '<rect x="' + ML + '" y="22" width="' + CW + '" height="34" rx="3" fill="#17181b"/>';
+      b += '<text x="' + (ML + 7) + '" y="35"' + p.text('surf', 7.2, 'bold') + '>ÖN FİZİBİLİTE RAPORU</text>';
+      b += '<text x="' + (ML + 7) + '" y="43"' + p.text('surf', 3.6) + '>' + esc(title) + '</text>';
+      b += '<text x="' + (ML + 7) + '" y="50"' + p.text('surf', 2.8) + '>Kentsel tasarım senaryosu · yapılaşma ve finansal ön değerlendirme · ' + esc(date) + '</text>';
+      const kunye = [['Proje', title], ['Konum', (k.name ? k.name + ' · ' : '') + o.lat.toFixed(5) + '° K, ' + o.lon.toFixed(5) + '° D'], ['Senaryo', F0.sc.name], ['Rapor no', m.no || '—'], ['Tarih', date], ['Hazırlayan', m.by || '—'], ['Kurum', m.org || '—'], ['Para birimi', cur], ['Varsayımlar', F.assume + (changed ? ' (' + r.changed.map((c2) => SEC[c2] || c2).join(', ') + ')' : ' — gerçek değerlerle değiştirilmelidir')]];
+      b += sub(66, 'Proje künyesi');
+      b += table(ML, 69, [{ t: 'Alan', w: 40 }, { t: 'Bilgi', w: CW - 40 }], kunye, { fs: 2.8 }).svg;
+      b += sub(129, 'Yönetici özeti');
+      b += kpiBoxes(ML, 132, [
+        ['Brüt inşaat alanı', nf(s.gfa) + ' m²', 'emsal ' + nf(s.far, 2) + ' · TAKS ' + nf(s.scr, 2)],
+        ['Daire', nf(s.units), nf(s.buildings) + ' bina · ort. ' + nf(s.floors, 1) + ' kat'],
+        ['Otopark', nf(s.spots) + ' araç', 'ihtiyaç ' + nf(s.spotsNeed)],
+        ['Proje alanı', nf(s.siteArea) + ' m²', 'yeşil ' + pct(s.green, 0)],
+        ['Toplam maliyet', MS(r.total), nf(r.costPerM2) + ' ' + cur + '/m²'],
+        ['Net satış geliri', MS(r.revenue.net), 'KDV ' + (a.sales.vatMode === 'net' ? 'düşülmüş' : 'dahil')],
+        ['Kâr', MS(r.profit), 'marj ' + pct(r.margin) + ' · hedef ' + pct(a.targetMargin, 0)],
+        ['İç verim oranı (IRR)', r.irr == null ? '—' : pct(r.irr), 'NPV ' + MS(r.npv)],
+      ], 4, (CW - 9) / 4, 18);
+      const ok = r.margin >= a.targetMargin;
+      const verdict = 'Sonuç: Girilen varsayımlarla proje ' + pct(r.margin) + ' kâr marjı veriyor; hedef marj ' + pct(a.targetMargin, 0) + (ok ? ' karşılanıyor.' : ' karşılanmıyor.') +
+        (r.breakEven && r.breakEven.pricePerM2 ? ' Başabaş satış fiyatı ' + nf(r.breakEven.pricePerM2) + ' ' + cur + '/m² (mevcut ' + nf(r.breakEven.currentPricePerM2) + ').' : '') +
+        (r.residualLand != null ? ' Hedef marjla ödenebilecek en yüksek arsa bedeli (kalıntı değer) ' + MS(r.residualLand) + '.' : '');
+      const tb = textBlock(ML + 4, 179, verdict, CW - 8, 3, 'ink');
+      b += '<rect x="' + ML + '" y="173" width="' + CW + '" height="' + (tb.h + 6) + '" rx="2" fill="' + (ok ? '#eaf6f1' : '#fdf0e8') + '" stroke="' + (ok ? '#00b894' : '#f47230') + '" stroke-width="0.4"/>' + tb.svg;
+      if (opt.shot) b += '<image href="' + opt.shot + '" x="' + ML + '" y="' + (182 + tb.h) + '" width="' + CW + '" height="' + Math.min(80, 270 - 186 - tb.h) + '" preserveAspectRatio="xMidYMid slice"/>';
+      else b += planSvg(F0.sc.objs, ML, 182 + tb.h, CW, Math.min(80, 270 - 186 - tb.h));
+      const dis = textBlock(ML, 276, C.DISCLAIMER + ' Varsayılan birim fiyatlar örnektir; Bakanlığın yıllık yapı yaklaşık birim maliyetleri ve yerel piyasa değerleriyle güncellenmelidir.', CW, 2.3, 'ink2');
+      b += dis.svg;
+      pages.push(b);
+    }
+    /* 2. yapılaşma parametreleri */
+    {
+      let b = heading(24, 1, 'Yapılaşma parametreleri');
+      const rows = [
+        ['Proje alanı', nf(s.siteArea) + ' m²', '—'], ['Bina sayısı', nf(s.buildings), '—'], ['Taban alanı', nf(s.foot) + ' m²', '—'],
+        ['Brüt inşaat alanı (GFA)', nf(s.gfa) + ' m²', '—'], ['Brüt iç alan (GIA)', nf(s.gia) + ' m²', 'GIA / GFA ' + nf(s.gfa ? s.gia / s.gfa : 0, 2)], ['Net kullanım alanı (NIA)', nf(s.nia) + ' m²', 'NIA / GFA ' + nf(s.eff, 2)],
+        ['Emsal (KAKS)', nf(s.far, 2), nf(tg.far, 2)], ['TAKS', nf(s.scr, 2), nf(tg.scr, 2)], ['Ortalama kat', nf(s.floors, 1), nf(tg.floors, 0)], ['En yüksek kat', nf(F0.maxF), '—'],
+        ['Ortalama yükseklik', nf(s.height, 1) + ' m', '—'], ['En yüksek yükseklik', nf(s.maxH, 1) + ' m', '—'], ['Daire', nf(s.units), tg.units ? nf(tg.units) : '—'], ['Çekirdek', nf(s.cores || 0), '—'],
+        ['Yeşil alan', nf(s.parkArea) + ' m² · ' + pct(s.green, 0), pct(tg.green, 0)], ['Ağaç', nf(s.trees), '—'],
+        ['Otopark (açık / yapılı)', nf(s.spotsSurf) + ' / ' + nf(s.spotsStruct), '—'], ['Otopark / daire', nf(s.ratio, 2), nf(tg.parkRatio, 2)], ['Otopark ihtiyacı', nf(s.spotsNeed), '—'],
+      ];
+      const t = table(ML, 30, [{ t: 'Parametre', w: 70 }, { t: 'Tasarım', w: 54, a: 'r' }, { t: 'Hedef', w: CW - 124, a: 'r' }], rows, { fs: 2.8, rh: 5.2 });
+      b += t.svg;
+      let y = 30 + t.h + 10;
+      b += sub(y, 'Hedeflerle karşılaştırma'); y += 4;
+      const bu = bullets(X.bul, { mode: 'print', w: CW, fs: 3 });
+      b += '<g transform="translate(' + ML + ' ' + y + ')">' + bu.svg + '</g>'; y += bu.h + 8;
+      b += sub(y, 'İşleve göre brüt alan'); y += 3;
+      const fb = hbars(X.byF, { mode: 'print', w: CW, fs: 3, fmt: (v) => nf(v) + ' m²' });
+      b += '<g transform="translate(' + ML + ' ' + y + ')">' + fb.svg + '</g>';
+      pages.push(b);
+    }
+    /* 3. vaziyet ve program */
+    {
+      let b = heading(24, 2, 'Vaziyet planı ve program');
+      b += planSvg(F0.sc.objs, ML, 30, CW, 108);
+      let y = 148;
+      b += sub(y, 'Daire karması (gerçekleşen / hedef, %)'); y += 3;
+      const gb = groupBars(X.mix.cats, [{ name: 'Gerçekleşen', role: 's1', values: X.mix.real }, { name: 'Hedef', role: 's2', values: X.mix.target }], { mode: 'print', w: CW, h: 42, fs: 3, fmt: (v) => '%' + nf(v, 0) });
+      b += '<g transform="translate(' + ML + ' ' + y + ')">' + gb.svg + '</g>'; y += 48;
+      b += sub(y, 'Bina listesi'); y += 3;
+      const fl = kent.funcLabel || ((id) => id);
+      const rowsB = F0.B.slice(0, 14).map((x) => [x.name || 'Bina', fl(x.func), String(x.floors), nf(G.footArea(x)), nf(G.footArea(x) * x.floors), nf(D.heightOf(x), 1)]);
+      if (F0.B.length > 14) rowsB.push(['… ve ' + (F0.B.length - 14) + ' bina daha', '', '', '', '', '']);
+      b += table(ML, y, [{ t: 'Bina', w: 46 }, { t: 'İşlev', w: 40 }, { t: 'Kat', w: 14, a: 'r' }, { t: 'Taban (m²)', w: 24, a: 'r' }, { t: 'Brüt (m²)', w: 26, a: 'r' }, { t: 'Yük. (m)', w: CW - 150, a: 'r' }], rowsB, { fs: 2.7, rh: 4.9 }).svg;
+      pages.push(b);
+    }
+    /* 4. maliyet */
+    {
+      let b = heading(24, 3, 'Maliyet (metraj ve dolaylı giderler)');
+      const rows = r.boq.map((x) => [x.poz, x.label, nf(x.qty), x.unit, nf(x.price), nf(x.amount)]);
+      rows.push(['', 'Doğrudan yapım maliyeti', '', '', '', nf(r.hard)]);
+      r.softItems.forEach((x) => rows.push(['', x.label, pct(x.rate, 1), '', '', nf(x.amount)]));
+      rows.push(['', 'Arsa bedeli', '', '', '', nf(r.land)], ['', 'Tapu harcı', '', '', '', nf(r.landTax)], ['', 'Finansman gideri (faiz)', '', '', '', nf(r.finance)], ['', 'TOPLAM MALİYET', '', '', '', nf(r.total)]);
+      const bi = [r.boq.length, rows.length - 1];
+      const t = table(ML, 30, [{ t: 'Poz', w: 12 }, { t: 'Kalem', w: 70 }, { t: 'Miktar', w: 22, a: 'r' }, { t: 'Birim', w: 14 }, { t: 'Birim fiyat', w: 24, a: 'r' }, { t: 'Tutar (' + cur + ')', w: CW - 142, a: 'r' }], rows, { fs: 2.6, rh: 4.8, bold: bi });
+      b += t.svg;
+      let y = 30 + t.h + 8;
+      b += sub(y, 'Maliyet dağılımı'); y += 3;
+      const cb = hbars(X.costs, { mode: 'print', w: CW, fs: 2.9, fmt: MS, row: 5.4 });
+      b += '<g transform="translate(' + ML + ' ' + y + ')">' + cb.svg + '</g>'; y += cb.h + 4;
+      b += textBlock(ML, Math.min(y + 2, 276), 'Birim maliyet ' + nf(r.costPerM2) + ' ' + cur + '/m² (yapım ' + nf(r.hardPerM2) + ' ' + cur + '/m²). Kalite: ' + ((C.PRESETS.find((q) => q.id === a.preset) || {}).label || a.preset) + '.', CW, 2.7, 'ink2').svg;
+      pages.push(b);
+    }
+    /* 5. gelir ve finansman */
+    {
+      let b = heading(24, 4, 'Satış geliri');
+      const rows = r.revenue.rows.map((x) => [x.type, nf(x.count), nf(x.area), nf(x.price), nf(x.amount)]);
+      if (r.revenue.commercial > 0) rows.push(['Ticari ve diğer', '', nf(r.revenue.commercialArea), nf(r.revenue.commercialPrice), nf(r.revenue.commercial)]);
+      if (r.revenue.parking > 0) rows.push(['Otopark', nf(r.revenue.stalls), '', nf(a.sales.parkingPrice), nf(r.revenue.parking)]);
+      rows.push(['Brüt satış', '', nf(r.revenue.sellable), '', nf(r.revenue.gross)], ['KDV', '', '', pct(a.sales.vat, 0), a.sales.vatMode === 'net' ? '−' + nf(r.revenue.vat) : 'dahil'], ['NET SATIŞ GELİRİ', '', '', '', nf(r.revenue.net)]);
+      const t = table(ML, 30, [{ t: 'Kalem', w: 52 }, { t: 'Adet', w: 18, a: 'r' }, { t: 'Satılabilir (m²)', w: 32, a: 'r' }, { t: 'Birim fiyat', w: 32, a: 'r' }, { t: 'Tutar (' + cur + ')', w: CW - 134, a: 'r' }], rows, { fs: 2.7, rh: 4.9, bold: [rows.length - 1] });
+      b += t.svg;
+      let y = 30 + t.h + 10;
+      b += heading(y, 5, 'Finansman ve nakit akışı'); y += 6;
+      b += kpiBoxes(ML, y, [
+        ['Net bugünkü değer (NPV)', MS(r.npv), 'iskonto ' + pct(a.finance.disc, 0) + ' / yıl'],
+        ['İç verim oranı (IRR)', r.irr == null ? '—' : pct(r.irr), 'yıllık'],
+        ['En yüksek finansman', MS(r.peakFunding), 'özkaynak ' + pct(a.finance.equity, 0)],
+        ['Geri ödeme', r.paybackMonth == null ? '—' : r.paybackMonth + '. ay', 'inşaat ' + a.finance.months + ' ay'],
+      ], 4, (CW - 9) / 4, 18); y += 24;
+      b += sub(y, 'Aylık net nakit akışı (' + cur + ')'); y += 2;
+      const cb = cashBars(r.cash.net, { mode: 'print', w: CW, h: 42, fs: 2.8, fmt: MS });
+      b += '<g transform="translate(' + ML + ' ' + y + ')">' + cb.svg + '</g>'; y += 46;
+      b += sub(y, 'Kümülatif nakit (' + cur + ', finansman dahil)'); y += 2;
+      const cl = cumLine(r.cash.cumLev, { mode: 'print', w: CW, h: 42, fs: 2.8, fmt: MS });
+      b += '<g transform="translate(' + ML + ' ' + y + ')">' + cl.svg + '</g>'; y += 46;
+      b += textBlock(ML, Math.min(y, 274), 'Ay 0: arsa ve proje giderleri; 1–' + a.finance.months + '. aylar: S-eğrisiyle yayılan yapım; satış ' + a.finance.salesStart + '. ayda başlar, ön satış payı ' + pct(a.finance.presale, 0) + '. Kredi faizi yıllık ' + pct(a.finance.rate, 0) + ', ortalama çekili bakiye üzerinden.', CW, 2.6, 'ink2').svg;
+      pages.push(b);
+    }
+    /* 6. duyarlılık, uyarılar, varsayımlar, imza */
+    {
+      let b = heading(24, 6, 'Duyarlılık');
+      b += textBlock(ML, 31, 'Her girdinin ±%10 değişiminin kâra etkisi (taban kâr ' + MS(r.profit) + ').', CW, 2.8, 'ink2').svg;
+      const tn = tornado(X.tornado, { mode: 'print', w: CW, fs: 2.9, fmt: MS });
+      b += '<g transform="translate(' + ML + ' 35)">' + tn.svg + '</g>';
+      let y = 35 + tn.h + 8;
+      if (F0.sens) {
+        b += sub(y, 'Kâr marjı: maliyet × satış fiyatı değişimi'); y += 3;
+        const g = F0.sens.grid, hd = [{ t: 'Maliyet \\ Fiyat', w: 34 }].concat(g.prices.map((x) => ({ t: (x > 0 ? '+' : '') + Math.round(x * 100) + '%', w: (CW - 34) / g.prices.length, a: 'r' })));
+        const rowsG = g.costs.map((c2, i) => [(c2 > 0 ? '+' : '') + Math.round(c2 * 100) + '%'].concat(g.margin[i].map((v) => pct(v))));
+        const tg2 = table(ML, y, hd, rowsG, { fs: 2.7, rh: 4.9, bold: [2] }); b += tg2.svg; y += tg2.h + 8;
+      }
+      b += heading(y, 7, 'Uyarılar ve varsayımlar'); y += 7;
+      const notes = (r.warnings || []).map((w) => '• ' + (w.text || w.message || w)).concat([
+        '• Satış: konut ' + nf(a.sales.base) + ' ' + cur + '/m², ticari ' + nf(a.sales.commercialPrice != null ? a.sales.commercialPrice : a.sales.base) + ' ' + cur + '/m², otopark ' + nf(a.sales.parkingPrice) + ' ' + cur + ' (satılan pay ' + pct(a.sales.parkingShare, 0) + '), KDV ' + pct(a.sales.vat, 0) + '.',
+        '• Dolaylı giderler: ' + C.SOFT_DEFS.map((d) => d.label.toLocaleLowerCase('tr') + ' ' + pct(a.soft[d.id], 1)).join(', ') + '.',
+        '• Arsa bedeli ' + M(a.land.cost) + ', tapu harcı ' + pct(a.land.tapuHarc, 1) + '. Daire alanları tip ortalamasıdır; net / brüt dönüşümü ve ortak alan payı yaklaşıktır.',
+        '• ' + C.DISCLAIMER,
+      ]);
+      let cut = 0;
+      notes.forEach((t2) => { if (y > 226) { cut++; return; } const tb = textBlock(ML, y, t2, CW, 2.7, 'ink'); b += tb.svg; y += tb.h + 1.2; });
+      if (cut) { b += textBlock(ML, y, '… ve ' + cut + ' not daha (uygulamadaki Fizibilite sekmesinde).', CW, 2.5, 'ink2').svg; y += 4; }
+      y = Math.max(y + 6, 236);
+      ['Hazırlayan', 'Kontrol eden', 'Onaylayan'].forEach((lbl, i) => {
+        const x = ML + i * (CW / 3);
+        b += '<text x="' + x + '" y="' + y + '"' + p.text('ink2', 2.6) + '>' + lbl + '</text>';
+        b += '<text x="' + x + '" y="' + (y + 5) + '"' + p.text('ink', 2.9, 'bold') + '>' + esc(i === 0 ? (m.by || '') : '') + '</text>';
+        b += '<line x1="' + x + '" x2="' + (x + CW / 3 - 8) + '" y1="' + (y + 22) + '" y2="' + (y + 22) + '" stroke="#9a9a9a" stroke-width="0.3"/>';
+        b += '<text x="' + x + '" y="' + (y + 26) + '"' + p.text('ink2', 2.3) + '>İmza · Tarih</text>';
+      });
+      pages.push(b);
+    }
+    return pages.map((b, i) => frame(F, i + 1, pages.length, b));
+  };
+
+  /* ---------------- eylemler ---------------- */
+  function shot() { try { const v = rt.v3; return v && v.ready && v.ready() && v.snapshot && K().view === 'model' ? v.snapshot() : null; } catch (e) { return null; } }
+  ctl.kentFizPreview = function (on) {
+    const open = on == null ? !(K().fz && K().fz.open) : !!on;
+    rt.fizShot = open ? shot() : null;
+    ctl.kentSet({ fz: Object.assign({}, K().fz, { open: open }) });
+  };
+  kent.fizPreviewPages = function () { return kent.fizPages({ shot: rt.fizShot }); };
+  function fileName(ext) {
+    const TR = { 'ç': 'c', 'ğ': 'g', 'ı': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u' }, m = fizOf().meta || {};
+    return 'archtools_fizibilite_' + String(m.name || K().name || scen().name || 'kent').toLocaleLowerCase('tr').replace(/[çğıöşü]/g, (c) => TR[c]).replace(/[^a-z0-9._-]+/g, '_').slice(0, 50) + '.' + ext;
+  }
+  ctl.kentFizPdf = function () {
+    const F = kent.fizCalc();
+    if (!F.ok) { ctl.toast('Fizibilite için önce bina çizin ya da üretin (brüt alan 0).', 'error'); return; }
+    ctl.kentSet({ busy: { title: 'Fizibilite raporu', msg: 'PDF hazırlanıyor…', frac: 0.4 } });
+    const pages = kent.fizPages({ shot: rt.fizShot || shot() });
+    ctl.kentEngine().then((m) => m.loadReport()).then((R) => R.pdf(pages, { title: 'Ön fizibilite raporu · ' + ((F.meta && F.meta.name) || K().name || F.sc.name), subject: 'Kent Dokusu ön fizibilite', author: (F.meta && F.meta.by) || 'archtools' }))
+      .then((blob) => { ctl.kentSet({ busy: null }); const u = URL.createObjectURL(blob), aEl = document.createElement('a'); aEl.href = u; aEl.download = fileName('pdf'); document.body.appendChild(aEl); aEl.click(); aEl.remove(); setTimeout(() => URL.revokeObjectURL(u), 4000); ctl.toast('Fizibilite raporu (PDF, ' + pages.length + ' sayfa) indirildi.', 'success'); })
+      .catch((e) => { ctl.kentSet({ busy: null }); ctl.toast('PDF hazırlanamadı' + (e && e.message ? ': ' + e.message.slice(0, 80) : '') + '.', 'error'); });
+  };
+  ctl.kentFizXlsx = function () {
+    const F = kent.fizCalc();
+    if (!F.ok) { ctl.toast('Fizibilite için önce bina çizin ya da üretin.', 'error'); return; }
+    if (!App.xlsx) { ctl.toast('Excel yazıcısı bu yayında yok.', 'error'); return; }
+    const wb = C.toWorkbook(F.d, F.a, F.res, { name: ((F.meta && F.meta.name) || K().name || 'Kent Dokusu') + ' · ' + F.sc.name, date: new Date().toLocaleDateString('tr-TR'), author: (F.meta && F.meta.by) || 'archtools' });
+    App.xlsx.save(App.xlsx.build(wb), fileName('xlsx'));
+    ctl.toast('Formüllü fizibilite Excel dosyası indirildi.', 'success');
+  };
+})();
+
+/* ==========================================================================
    90-router.js — modül gezintisi: #/islev · #/kat · #/analiz · #/arsa · #/imar · #/yer · #/tasarim · #/fizibilite · #/vaziyet · #/kolaj · #/pafta · #/kent
    Geçiş: View Transitions varsa yumuşak çapraz solma, yoksa anında.
    ========================================================================== */
@@ -22506,6 +24187,144 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     switchTo(fromHash() || 'islev'); // boş adres = işlev şeması (geri düğmesiyle ilk sayfaya dönüş)
     if (ctl.hashSite) ctl.hashSite(); // #/arsa?lat=…&lon=… paylaşım bağlantısı
   });
+})();
+
+/* ==========================================================================
+   91-ui-kent-fiz.js — Fizibilite sekmesi ve rapor önizlemesi (glass)
+   Sekme: yönetici özeti (kutucuklar), yapılaşma parametreleri ve diyagramlar (Hektar'daki istatistik kategorileri:
+   emsal, TAKS, kat, yükseklik, brüt / net / iç alan ve oranları, daire dağılımı, işlev dağılımı, otopark),
+   maliyet / gelir / finansman varsayımları, maliyet ve gelir dağılımı, nakit akışı, duyarlılık; rapor künyesi ve
+   çıktılar (A4 önizleme, PDF, formüllü Excel). Grafikler 90-ctl-kent-fiz.js'teki çizicilerden gelir.
+   ========================================================================== */
+(function () {
+  const App = window.App;
+  const h = App.h;
+  const ui = App.ui;
+  const kent = App.kent;
+  const rt = kent.rt;
+  const C = App.cost;
+  const ctl = () => App.ctl;
+  if (!C) return;
+  const KF = (ui.kentFiz = {});
+  KF.memo = {};
+  const note = (t, cls) => h('p', { class: 'note' + (cls ? ' ' + cls : '') }, t);
+
+  // SVG grafiği kutuya yerleştir (içerik değişmedikçe DOM'a dokunulmaz)
+  function chart(key, w, hgt, svg, label) {
+    const markup = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -2 ' + w + ' ' + (hgt + 4) + '" width="100%" role="img" aria-label="' + label.replace(/"/g, '') + '">' + svg + '</svg>';
+    return h('div', { key: key, class: 'kfz-chart', ref: (el) => { if (el && el.__m !== markup) { el.__m = markup; el.innerHTML = markup; } } });
+  }
+  function numIn(label, value, set, o) {
+    o = o || {};
+    return ui.fld2(label, h('div', { class: 'kd-num' },
+      h('input', { class: 'inp mono', type: 'number', inputmode: 'decimal', min: o.min, max: o.max, step: o.step || 1, value: value == null ? '' : String(Math.round(value * 1000) / 1000), 'aria-label': label,
+        onchange: (e) => { const v = parseFloat(String(e.target.value).replace(',', '.')); if (isFinite(v)) set(v); } }),
+      o.unit ? h('span', { class: 'kd-unit' }, o.unit) : null), o.hint);
+  }
+  const pctIn = (label, v, set, o) => numIn(label, Math.round(v * 1000) / 10, (x) => set(x / 100), Object.assign({ unit: '%', step: 0.5, min: 0 }, o || {}));
+  function tiles(list) { return h('div', { class: 'kfz-tiles' }, list.map((t, i) => h('div', { key: i, class: 'kfz-tile' + (t[3] ? ' ' + t[3] : '') }, h('span', {}, t[0]), h('b', {}, t[1]), t[2] ? h('i', {}, t[2]) : null))); }
+
+  KF.tab = function (state) {
+    const c = ctl(), F = kent.fizCalc(), f = kent.fizOf(), a = F.a, m = f.meta || {}, fm = kent.fizFmt, CH = kent.fizCharts;
+    const set = (fn) => c.kentFizSet(fn);
+    if (!F.ok) return [ui.section('Fizibilite', h('div', { class: 'sec-box' }, note('Fizibilite için senaryoda zemin üstü brüt alanı olan en az bir bina gerekir. Tasarım sekmesinden bina çizin ya da bir üretim zonunda bina üretin.'), ui.btn('Tasarım sekmesine geç', { onclick: () => c.kentSet({ tab: 'tasarim' }) })))];
+    const r = F.res, s = F.s, cur = a.currency, X = kent.fizData(F), MS = (v) => fm.moneyS(v, cur);
+    const ok = r.margin >= a.targetMargin, changed = (r.changed || []).length > 0;
+    const W = 330;
+    return [
+      ui.section('Yönetici özeti · ' + F.sc.name, h('div', { class: 'sec-box' },
+        changed ? null : note('Fiyatlar ÖRNEKTİR: aşağıdaki varsayımlara kendi birim maliyet ve satış değerlerinizi girin.', 'warn'),
+        tiles([
+          ['Kâr', MS(r.profit), 'marj ' + fm.pct(r.margin) + ' · hedef ' + fm.pct(a.targetMargin, 0), ok ? 'ok' : 'bad'],
+          ['İç verim oranı', r.irr == null ? '—' : fm.pct(r.irr), 'NPV ' + MS(r.npv)],
+          ['Toplam maliyet', MS(r.total), fm.nf(r.costPerM2) + ' ' + cur + '/m²'],
+          ['Net satış geliri', MS(r.revenue.net), fm.nf(r.salePerM2) + ' ' + cur + '/m²'],
+          ['Başabaş fiyat', r.breakEven && r.breakEven.pricePerM2 ? fm.nf(r.breakEven.pricePerM2) + ' ' + cur + '/m²' : '—', 'mevcut ' + fm.nf(r.breakEven ? r.breakEven.currentPricePerM2 : 0)],
+          ['Kalıntı arsa değeri', MS(r.residualLand), 'hedef marjla ödenebilir'],
+          ['En yüksek finansman', MS(r.peakFunding), 'özkaynak ' + fm.pct(a.finance.equity, 0)],
+          ['Geri ödeme', r.paybackMonth == null ? '—' : r.paybackMonth + '. ay', 'inşaat ' + a.finance.months + ' ay'],
+        ]),
+        h('div', { class: 'kd-row kfz-acts' },
+          ui.btn('Raporu görüntüle', { icon: 'pdf', cls: 'btn-primary', onclick: () => c.kentFizPreview(true) }),
+          ui.btn('PDF', { icon: 'download', onclick: () => c.kentFizPdf(), title: 'Resmî biçimde A4 rapor (6 sayfa, Türkçe yazı tipi gömülü)' }),
+          ui.btn('Excel', { icon: 'download', onclick: () => c.kentFizXlsx(), title: 'Canlı formüllü maliyet, gelir ve nakit akışı kitabı' }))), null, 'kfz-sum'),
+
+      ui.section('Yapılaşma parametreleri', h('div', { class: 'sec-box' },
+        tiles([
+          ['Brüt inşaat (GFA)', fm.nf(s.gfa) + ' m²', 'taban ' + fm.nf(s.foot) + ' m²'], ['Net alan (NIA)', fm.nf(s.nia) + ' m²', 'NIA / GFA ' + fm.nf(s.eff, 2)],
+          ['Emsal · TAKS', fm.nf(s.far, 2) + ' · ' + fm.nf(s.scr, 2), 'alan ' + fm.nf(s.siteArea) + ' m²'], ['Kat · yükseklik', fm.nf(s.floors, 1) + ' · ' + fm.nf(s.height, 1) + ' m', 'en yüksek ' + fm.nf(s.maxH, 1) + ' m'],
+          ['Daire', fm.nf(s.units), fm.nf(s.buildings) + ' bina'], ['Otopark', fm.nf(s.spots), 'ihtiyaç ' + fm.nf(s.spotsNeed) + ' · ' + fm.nf(s.ratio, 2) + ' / daire'],
+        ]),
+        h('b', { class: 'kfz-h' }, 'Hedeflerle karşılaştırma'),
+        (function () { const g = CH.bullets(X.bul, { mode: 'app', w: W, fs: 11 }); return chart('bul', W, g.h, g.svg, 'Hedeflerle karşılaştırma'); })(),
+        h('b', { class: 'kfz-h' }, 'Daire karması · gerçekleşen / hedef'),
+        (function () { const g = CH.groupBars(X.mix.cats, [{ name: 'Gerçekleşen', role: 's1', values: X.mix.real }, { name: 'Hedef', role: 's2', values: X.mix.target }], { mode: 'app', w: W, h: 130, fs: 11, fmt: (v) => '%' + fm.nf(v, 0) }); return chart('mix', W, g.h, g.svg, 'Daire karması'); })(),
+        X.byF.length ? h('b', { class: 'kfz-h' }, 'İşleve göre brüt alan') : null,
+        X.byF.length ? (function () { const g = CH.hbars(X.byF, { mode: 'app', w: W, fs: 11, fmt: (v) => fm.nf(v) + ' m²' }); return chart('fn', W, g.h, g.svg, 'İşleve göre brüt alan'); })() : null), null, 'kfz-par'),
+
+      ui.section('Maliyet ve gelir varsayımları', h('div', { class: 'sec-box' },
+        ui.fld2('Kalite', ui.segmented({ label: 'Kalite', wide: true, value: a.preset, options: C.PRESETS.map((p) => ({ v: p.id, label: p.label.replace(' (örnek)', '') })), onchange: (v) => set((x) => { x.preset = v; }) })),
+        ui.fld2('Para birimi', h('input', { class: 'inp', value: a.currency, maxlength: 8, keep: true, 'aria-label': 'Para birimi', onchange: (e) => set((x) => { x.currency = e.target.value.trim() || 'TL'; }) })),
+        numIn('Arsa bedeli', a.land.cost, (v) => set((x) => { x.land.cost = v; }), { unit: cur, step: 100000, min: 0, hint: 'Kalıntı değer: ' + MS(r.residualLand) }),
+        pctIn('Tapu harcı', a.land.tapuHarc, (v) => set((x) => { x.land.tapuHarc = v; }), { max: 20 }),
+        numIn('Konut satış fiyatı', a.sales.base, (v) => set((x) => { x.sales.base = v; }), { unit: cur + '/m²', step: 500, min: 0 }),
+        numIn('Ticari satış fiyatı', a.sales.commercialPrice != null ? a.sales.commercialPrice : a.sales.base, (v) => set((x) => { x.sales.commercialPrice = v; }), { unit: cur + '/m²', step: 500, min: 0 }),
+        numIn('Otopark satış fiyatı', a.sales.parkingPrice, (v) => set((x) => { x.sales.parkingPrice = v; }), { unit: cur + '/yer', step: 50000, min: 0, hint: 'Zorunlu otopark konut fiyatına dahilse 0' }),
+        pctIn('Kat primi (her kat)', a.sales.floorPremium, (v) => set((x) => { x.sales.floorPremium = v; }), { max: 10, step: 0.1 }),
+        pctIn('KDV', a.sales.vat, (v) => set((x) => { x.sales.vat = v; }), { max: 50, step: 1 }),
+        ui.fld2('Fiyatlarda KDV', ui.segmented({ label: 'KDV', wide: true, value: a.sales.vatMode, options: [{ v: 'net', label: 'Dahil (düşülür)' }, { v: 'gross', label: 'Hariç' }], onchange: (v) => set((x) => { x.sales.vatMode = v; }) })),
+        h('b', { class: 'kfz-h' }, 'Dolaylı giderler'),
+        C.SOFT_DEFS.map((d) => h('div', { key: d.id }, pctIn(d.label, a.soft[d.id], (v) => set((x) => { x.soft[d.id] = v; }), { max: 50, step: 0.5, hint: d.base === 'revenue' ? 'gelirin yüzdesi' : 'yapım maliyetinin yüzdesi' }))),
+        h('b', { class: 'kfz-h' }, 'Finansman'),
+        pctIn('Kredi faizi (yıllık)', a.finance.rate, (v) => set((x) => { x.finance.rate = v; }), { max: 300, step: 1 }),
+        pctIn('Özkaynak payı', a.finance.equity, (v) => set((x) => { x.finance.equity = v; }), { max: 100, step: 5 }),
+        numIn('İnşaat süresi', a.finance.months, (v) => set((x) => { x.finance.months = Math.round(v); }), { unit: 'ay', min: 3, max: 120 }),
+        numIn('Satış başlangıcı', a.finance.salesStart, (v) => set((x) => { x.finance.salesStart = Math.round(v); }), { unit: '. ay', min: 0, max: 120 }),
+        pctIn('Ön satış payı', a.finance.presale, (v) => set((x) => { x.finance.presale = v; }), { max: 100, step: 5 }),
+        pctIn('İskonto oranı (NPV)', a.finance.disc, (v) => set((x) => { x.finance.disc = v; }), { max: 300, step: 1 }),
+        pctIn('Hedef kâr marjı', a.targetMargin, (v) => set((x) => { x.targetMargin = v; }), { max: 90, step: 1 }),
+        h('details', { class: 'kfz-det' }, h('summary', {}, 'Birim maliyetler (metraj kalemleri)'),
+          C.CLASSES.map((cl) => h('div', { key: cl.id }, numIn(cl.poz + ' ' + cl.label, C.unitPrice(cl.id, a), (v) => set((x) => { x.prices[cl.id] = v; }), { unit: cur + '/' + cl.unit, step: 100, min: 0, hint: cl.qtyBasis }))),
+          ui.btn('Birim maliyetleri sıfırla', { onclick: () => set((x) => { x.prices = {}; }) })),
+        ui.btn('Bütün varsayımları ÖRNEK değerlere döndür', { icon: 'reset', onclick: () => { if (window.confirm('Fizibilite varsayımları örnek değerlere dönsün mü?')) c.kentFizReset(); } })), null, 'kfz-var'),
+
+      ui.section('Maliyet, gelir ve nakit akışı', h('div', { class: 'sec-box' },
+        h('b', { class: 'kfz-h' }, 'Maliyet dağılımı'),
+        (function () { const g = CH.hbars(X.costs, { mode: 'app', w: W, fs: 11, fmt: MS }); return chart('cost', W, g.h, g.svg, 'Maliyet dağılımı'); })(),
+        h('b', { class: 'kfz-h' }, 'Gelir bileşimi'),
+        (function () { const g = CH.hbars(X.rev, { mode: 'app', w: W, fs: 11, fmt: MS, role: 's3' }); return chart('rev', W, g.h, g.svg, 'Gelir bileşimi'); })(),
+        h('b', { class: 'kfz-h' }, 'Aylık net nakit'),
+        (function () { const g = CH.cashBars(r.cash.net, { mode: 'app', w: W, h: 120, fs: 11, fmt: MS }); return chart('cash', W, g.h, g.svg, 'Aylık net nakit akışı'); })(),
+        h('b', { class: 'kfz-h' }, 'Kümülatif nakit (finansman dahil)'),
+        (function () { const g = CH.cumLine(r.cash.cumLev, { mode: 'app', w: W, h: 120, fs: 11, fmt: MS }); return chart('cum', W, g.h, g.svg, 'Kümülatif nakit'); })(),
+        h('b', { class: 'kfz-h' }, 'Duyarlılık · ±%10 değişimin kâra etkisi'),
+        (function () { const g = CH.tornado(X.tornado, { mode: 'app', w: W, fs: 11, fmt: MS }); return chart('tor', W, g.h, g.svg, 'Duyarlılık'); })(),
+        (r.warnings || []).length ? h('details', { class: 'kfz-det' }, h('summary', {}, 'Uyarılar (' + r.warnings.length + ')'), r.warnings.map((w, i) => note(String(w.text || w), 'warn kfz-w' + i))) : null), null, 'kfz-ch'),
+
+      ui.section('Rapor künyesi', h('div', { class: 'sec-box' },
+        [['name', 'Proje adı', 'ör. Galata Kentsel Dönüşüm'], ['by', 'Hazırlayan', 'Ad Soyad, unvan'], ['org', 'Kurum', 'Büro / belediye / şirket'], ['no', 'Rapor no', 'ör. 2026-014']].map((q) =>
+          h('div', { key: q[0] }, ui.fld2(q[1], h('input', { class: 'inp', value: m[q[0]] || '', placeholder: q[2], maxlength: 80, keep: true, 'aria-label': q[1], onchange: (e) => set((x, mm) => { mm[q[0]] = e.target.value.trim(); }) })))),
+        note('Rapor A4 dikeydir: kapak ve yönetici özeti, yapılaşma parametreleri, vaziyet ve program, maliyet (metraj), gelir ve finansman, duyarlılık, uyarılar ve imza alanları. 3B görünümdeyken rapor açılırsa kapakta o görünüm kullanılır.')), null, 'kfz-meta'),
+    ];
+  };
+
+  /* A4 önizleme (paftanın üstünde) */
+  KF.viewer = function (state) {
+    const k = kent.of(state);
+    if (!k.fz || !k.fz.open) return null;
+    const c = ctl(), F = kent.fizCalc();
+    if (KF.memo.F !== F || KF.memo.shot !== rt.fizShot) KF.memo = { F: F, shot: rt.fizShot, pages: kent.fizPreviewPages() };
+    const pages = KF.memo.pages;
+    return h('div', { class: 'kfz-view', role: 'dialog', 'aria-label': 'Fizibilite raporu önizlemesi' },
+      h('div', { class: 'kfz-bar' },
+        h('b', {}, 'Ön fizibilite raporu · ' + pages.length + ' sayfa'),
+        h('div', { class: 'kd-row' },
+          ui.btn('PDF indir', { icon: 'download', cls: 'btn-primary', onclick: () => c.kentFizPdf() }),
+          ui.btn('Excel', { icon: 'download', onclick: () => c.kentFizXlsx() }),
+          h('button', { type: 'button', class: 'kd-x', 'aria-label': 'Kapat', onclick: () => c.kentFizPreview(false) }, '×'))),
+      pages.length ? h('div', { class: 'kfz-pages' }, pages.map((p, i) => h('img', { key: 'p' + i + ':' + p.length, class: 'kfz-page', alt: 'Rapor sayfası ' + (i + 1), src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(p) })))
+        : h('p', { class: 'note' }, 'Rapor için senaryoda bina gerekir.'));
+  };
 })();
 
 /* ==========================================================================

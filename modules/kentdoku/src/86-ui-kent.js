@@ -124,6 +124,8 @@
       App.kentDesign ? ui.section('Tasarım', h('div', { class: 'sec-box' },
         h('div', { class: 'kent-exp' },
           h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn, title: 'İstatistikler, hedefler, bina listesi, daire karması', onclick: () => c.kentStatsXlsx() }, h('b', {}, 'Excel'), h('span', {}, 'istatistik')),
+          h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn || !c.kentFizPdf, title: 'Ön fizibilite raporu: A4, resmî biçim, diyagramlı', onclick: () => c.kentFizPdf() }, h('b', {}, 'PDF'), h('span', {}, 'fizibilite')),
+          h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn || !c.kentFizXlsx, title: 'Maliyet, gelir ve nakit akışı (formüllü)', onclick: () => c.kentFizXlsx() }, h('b', {}, 'Excel'), h('span', {}, 'fizibilite')),
           h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn, title: 'Tasarım binaları: bina, kat ve kat kütleleri', onclick: () => c.kentIfc() }, h('b', {}, 'IFC'), h('span', {}, 'BIM · IFC4'))),
         note(dsn ? 'Aşağıdaki pafta (SVG, PDF, PNG), DXF, GeoJSON ve 3B (OBJ, SketchUp, STL) çıktıları açık senaryonun tasarımını da içerir; yıkılan mevcut binalar çıkarılır.' : 'Tasarım sekmesinde nesne çizince burada Excel ve IFC çıktısı açılır.')), null, 'kexp-dsn') : null,
       ui.section('Dışa aktar', h('div', { class: 'sec-box' },
@@ -149,10 +151,11 @@
       { id: 'tasarim', label: 'Tasarım' },
       { id: 'istat', label: 'İstatistik' },
       { id: 'sim', label: 'Simülasyon' },
+      { id: 'fiz', label: 'Fizibilite' },
       { id: 'aktar', label: 'Dışa aktar' },
     ], k.tab, (id) => { c.kentSet({ tab: id }); if ((id === 'tasarim' || id === 'istat') && k.view !== 'tasarim' && k.view !== 'model') c.kentView('tasarim'); });
     const KU = ui.kentDsn;
-    const body = k.tab === 'gorunum' ? gorunumTab(state, k) : k.tab === 'aktar' ? aktarTab(state, k) : k.tab === 'tasarim' && KU ? KU.tasarimTab(state) : k.tab === 'istat' && KU ? KU.istatistikTab(state) : k.tab === 'sim' && KU ? KU.simTab(state) : konumTab(state, k);
+    const body = k.tab === 'gorunum' ? gorunumTab(state, k) : k.tab === 'aktar' ? aktarTab(state, k) : k.tab === 'tasarim' && KU ? KU.tasarimTab(state) : k.tab === 'istat' && KU ? KU.istatistikTab(state) : k.tab === 'sim' && KU ? KU.simTab(state) : k.tab === 'fiz' && ui.kentFiz ? ui.kentFiz.tab(state) : konumTab(state, k);
     return ui.sideShell('sb-kent', 'Kent dokusu paneli', tabs, body);
   };
 
@@ -224,6 +227,7 @@
       view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
       ui.kentAi ? h('div', { key: 'kv-ai', class: 'ka-wrap' }, ui.kentAi.panel(state)) : null,
       ui.kentRender ? h('div', { key: 'kv-rn', class: 'ka-wrap' }, ui.kentRender.viewer(state), ui.kentRender.panel(state)) : null,
+      ui.kentFiz ? h('div', { key: 'kv-fz', class: 'ka-wrap' }, ui.kentFiz.viewer(state)) : null,
       overlay);
 
     const m = has ? rt.data.meta : null;

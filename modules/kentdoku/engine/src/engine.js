@@ -11,6 +11,8 @@ export { createMap } from './mapview.js';
 export * as Terrain from './terrain.js';
 /** PDF → referans görsel; pdf.js ayrı parçadır, yalnızca PDF yüklenince indirilir */
 export const loadPdf = () => import('./pdf.js');
+/** A4 rapor (PDF, Türkçe yazı tipi gömülü); yalnızca rapor indirilirken yüklenir */
+export const loadReport = () => import('./report.js');
 
 /** three.js ve 3B görünüm ayrı bir parçadır; yalnızca 3B sekmesi ya da OBJ/GLB/STL istenince yüklenir. */
 export const load3d = () => import('./view3d.js');

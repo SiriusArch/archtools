@@ -24,7 +24,8 @@ const r = await build({
   outdir: out, entryNames: 'engine.[hash]', chunkNames: 'k.[hash]',
   external: ['canvg', 'html2canvas', 'dompurify'], // jsPDF'in kullanılmayan isteğe bağlı eklentileri
   legalComments: 'none', metafile: true, logLevel: 'warning',
-  define: { __PDFW__: JSON.stringify(wname) }
+  define: { __PDFW__: JSON.stringify(wname) },
+  loader: { '.ttf': 'base64' }
 });
 
 // Leaflet stili: görsel başvuruları çıkarılır (katman denetimi simgesi ve işaretçi kullanılmıyor)

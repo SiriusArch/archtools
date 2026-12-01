@@ -8,7 +8,8 @@
      cur: id,                         // açık senaryo
      targets: { far, scr, floors, units, parkRatio, green, eff, mix: { '1+1': % … } },
      hideCtx: false,                  // proje sınırı içindeki mevcut (bağlam) binaları gizle
-     funcs: [{ id, label, color }]    // kullanıcının tanımladığı bina işlevleri (hazır işlevlere ek)
+     funcs: [{ id, label, color }],   // kullanıcının tanımladığı bina işlevleri (hazır işlevlere ek)
+     fiz: { a: App.cost varsayımları, meta: { name, by, org, no } }  // fizibilite (90-ctl-kent-fiz.js)
    }
    Nesne türleri (t): site · zone · bld · park · road · parking · tree · treeline · stat · ref · noise
    Ortak alanlar: id, t, name, pts ([[x, y], …] metre), lock, hide. Türlere özgü alanlar 85-ui-kent-dsn.js'te.
@@ -56,6 +57,7 @@
       case 'targets': return withK(next, Object.assign({}, k, { targets: Object.assign({}, k.targets, a.patch) }));
       case 'hideCtx': return withK(next, Object.assign({}, k, { hideCtx: !!a.on }));
       case 'funcs': return withK(next, Object.assign({}, k, { funcs: cleanFuncs(a.funcs) }));
+      case 'fiz': return withK(next, Object.assign({}, k, { fiz: cleanFiz(a.fiz) }));
       case 'scenNew': {
         const s = { id: uid('s'), name: a.name || 'Senaryo ' + (k.scen.length + 1), fav: false, objs: a.copy ? JSON.parse(JSON.stringify(cur(k).objs)) : (a.keepSite ? cur(k).objs.filter((o) => o.t === 'site' || o.t === 'ref' || o.t === 'stat').map((o) => JSON.parse(JSON.stringify(o))) : []) };
         return withK(next, Object.assign({}, k, { scen: k.scen.concat([s]), cur: s.id }));
@@ -78,7 +80,7 @@
   KD.toExt = function (project) {
     const k = project.kent;
     if (!k || !k.scen.some((s) => s.objs.length)) return {};
-    const out = { version: 1, origin: k.origin, current: k.cur, targets: k.targets, hideContext: !!k.hideCtx, functions: k.funcs || [], scenarios: k.scen.map((s) => ({ id: s.id, name: s.name, favourite: !!s.fav, objects: s.objs })) };
+    const out = { version: 1, origin: k.origin, current: k.cur, targets: k.targets, hideContext: !!k.hideCtx, functions: k.funcs || [], feasibility: k.fiz || null, scenarios: k.scen.map((s) => ({ id: s.id, name: s.name, favourite: !!s.fav, objects: s.objs })) };
     if (!App.autosaving) {
       out.images = {};
       k.scen.forEach((s) => s.objs.forEach((o) => { if (o.t === 'ref' && o.img && KD.imgs[o.img]) out.images[o.img] = KD.imgs[o.img]; }));
@@ -98,6 +100,12 @@
       .slice(0, 40).map((f) => ({ id: f.id, label: String(f.label || 'İşlev').slice(0, 40), color: HEX.test(f.color) ? f.color : '#C9B79C' }));
   }
   KD.cleanFuncs = cleanFuncs;
+  // fizibilite varsayımları (App.cost.clamp ile süzülür) ve rapor künyesi
+  function cleanFiz(f) {
+    if (!f || typeof f !== 'object' || !App.cost) return undefined;
+    const m = f.meta && typeof f.meta === 'object' ? f.meta : {}, s = (v) => String(v == null ? '' : v).slice(0, 80);
+    return { a: App.cost.clamp(f.a), meta: { name: s(m.name), by: s(m.by), org: s(m.org), no: s(m.no) } };
+  }
   function cleanObj(o) {
     if (!o || TYPES.indexOf(o.t) < 0) return null;
     const x = JSON.parse(JSON.stringify(o));
@@ -120,7 +128,7 @@
     if (!scen.length) return {};
     const tg = Object.assign(D.targetsDefault(), x.targets && typeof x.targets === 'object' ? x.targets : {});
     const o = x.origin && isFinite(x.origin.lat) && isFinite(x.origin.lon) ? { lat: Number(x.origin.lat), lon: Number(x.origin.lon) } : null;
-    return { kent: { v: 1, origin: o, scen: scen, cur: scen.some((s) => s.id === x.current) ? x.current : scen[0].id, targets: tg, hideCtx: !!x.hideContext, funcs: cleanFuncs(x.functions) } };
+    return { kent: { v: 1, origin: o, scen: scen, cur: scen.some((s) => s.id === x.current) ? x.current : scen[0].id, targets: tg, hideCtx: !!x.hideContext, funcs: cleanFuncs(x.functions), fiz: cleanFiz(x.feasibility) } };
   });
 
   /* ---------------- referans görsel deposu (IndexedDB) ---------------- */

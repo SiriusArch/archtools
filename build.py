@@ -48,6 +48,7 @@ KENT_DIST = 'modules/kentdoku/dist'
 # bir modülün, başka (gizli) modülün klasöründen ihtiyaç duyduğu tekil kitaplık dosyaları
 MODULE_FILES = {
     'kat': ['modules/space-analysis/src/33-lib-iso.js'],  # izometrik izdüşüm (kütle ve süreç görünümleri)
+    'kent': ['modules/building-design/src/38-lib-b-cost.js'],  # maliyet ve fizibilite motoru (App.cost)
 }
 PLATFORM = 'platform/src'
 # yalnızca İşlev Şeması yayınlanırken pakete girmeyen platform dosyaları (harita altlığı, DXF/XLSX yazıcıları, kırpma):
