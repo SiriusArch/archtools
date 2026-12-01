@@ -164,23 +164,92 @@
     const kx0 = kent.kx(o.lat), g = 0.25 * span;
     const w = o.lon + (vb.x0 - g) / kx0, e = o.lon + (vb.x1 + g) / kx0, s = o.lat + (vb.y0 - g) / kent.KY, n = o.lat + (vb.y1 + g) / kent.KY;
     const key = [w, s, e, n].map((v) => v.toFixed(4)).join(',');
-    if (TER.want === key) return;
+    if (TER.want === key || TER.busy) return; // meşgulken gelen istek, bitince yeniden çizimde tekrar sorulur
     TER.want = key;
-    if (TER.busy) return;
     TER.busy = true;
-    T.ensure(w, s, e, n, span > 6000 ? 12 : 14).then(() => { TER.busy = false; TER.ver++; schedule(); }, () => { TER.busy = false; });
+    T.ensure(w, s, e, n, span > 6000 ? 12 : 14).then(() => { TER.busy = false; TER.ver++; schedule(); if (K().sel.length) ctl.kentSet({ rev: K().rev + 1 }); }, () => { TER.busy = false; });
   }
-  function contours(R, vb) {
-    const T = terEng(), o = geoOrigin(); if (!T || !o) return '';
+  // görünüm ızgarası (≈ 14 px): eğriler ve eğim haritası paylaşır
+  function terGrid(R) {
+    const T = terEng(), o = geoOrigin(); if (!T || !o) return null;
     const key = [R.width, R.height, rt.dz.k, rt.dz.x, rt.dz.y, o.lat, o.lon, TER.ver].join('|');
-    if (key === TER.key) return TER.svg;
+    if (TER.grid && TER.grid.key === key) return TER.grid;
     const cs = 14, nx = Math.ceil(R.width / cs) + 1, ny = Math.ceil(R.height / cs) + 1, E = new Float32Array(nx * ny), kx0 = kent.kx(o.lat);
-    let lo = Infinity, hi = -Infinity, miss = 0;
+    let lo = Infinity, hi = -Infinity;
     for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
       const p = toD(i * cs, j * cs, R), e = T.sample(o.lat + p[1] / kent.KY, o.lon + p[0] / kx0);
-      if (e == null) { E[j * nx + i] = NaN; miss++; continue; }
+      if (e == null) { E[j * nx + i] = NaN; continue; }
       E[j * nx + i] = e; if (e < lo) lo = e; if (e > hi) hi = e;
     }
+    TER.grid = { key: key, E: E, nx: nx, ny: ny, cs: cs, lo: lo, hi: hi };
+    return TER.grid;
+  }
+  /* eğim haritası: hücre eğimi (%), sınıflar 0–5 · 5–10 · 10–20 · 20–30 · 30+ ; yarı saydam görüntü */
+  const SLOPE_C = [[0, '#58A55C'], [5, '#C5D65A'], [10, '#F2C14E'], [20, '#E9783E'], [30, '#B8324A']];
+  kent.slopeClasses = SLOPE_C;
+  function slopeImg(R) {
+    const g = terGrid(R); if (!g || !isFinite(g.lo)) return '';
+    if (TER.slopeKey === g.key) return TER.slopeSvg;
+    const cv = document.createElement('canvas'); cv.width = g.nx - 1; cv.height = g.ny - 1;
+    const cx = cv.getContext('2d'), m = g.cs / rt.dz.k, E = g.E;
+    const rgb = SLOPE_C.map((c) => [parseInt(c[1].slice(1, 3), 16), parseInt(c[1].slice(3, 5), 16), parseInt(c[1].slice(5, 7), 16)]);
+    const im = cx.createImageData(cv.width, cv.height);
+    for (let j = 0; j < g.ny - 1; j++) for (let i = 0; i < g.nx - 1; i++) {
+      const a = E[j * g.nx + i], b = E[j * g.nx + i + 1], d = E[(j + 1) * g.nx + i], c = E[(j + 1) * g.nx + i + 1], o4 = (j * (g.nx - 1) + i) * 4;
+      if (a !== a || b !== b || c !== c || d !== d) continue;
+      const sx = ((b - a) + (c - d)) / 2 / m, sy = ((d - a) + (c - b)) / 2 / m, pc = Math.hypot(sx, sy) * 100;
+      let k2 = 0; for (let q = SLOPE_C.length - 1; q >= 0; q--) if (pc >= SLOPE_C[q][0]) { k2 = q; break; }
+      im.data[o4] = rgb[k2][0]; im.data[o4 + 1] = rgb[k2][1]; im.data[o4 + 2] = rgb[k2][2]; im.data[o4 + 3] = 255;
+    }
+    cx.putImageData(im, 0, 0);
+    TER.slopeKey = g.key;
+    TER.slopeSvg = '<image href="' + cv.toDataURL() + '" x="' + (g.cs / 2).toFixed(1) + '" y="' + (g.cs / 2).toFixed(1) + '" width="' + ((g.nx - 1) * g.cs).toFixed(1) + '" height="' + ((g.ny - 1) * g.cs).toFixed(1) + '" preserveAspectRatio="none" opacity="0.42" class="kd-noev kd-slope"/>';
+    return TER.slopeSvg;
+  }
+  function slopeLegend(R) {
+    const x = R.width - 168, y = R.height - 44, w = 30;
+    return '<g class="kd-noev kd-sleg"><rect x="' + (x - 8) + '" y="' + (y - 18) + '" width="' + (SLOPE_C.length * w + 16) + '" height="44" rx="8" class="kd-sleg-bg"/><text x="' + x + '" y="' + (y - 5) + '" class="kd-sleg-t">Eğim %</text>' +
+      SLOPE_C.map((c, i) => '<rect x="' + (x + i * w) + '" y="' + y + '" width="' + w + '" height="8" fill="' + c[1] + '"/><text x="' + (x + i * w) + '" y="' + (y + 20) + '" class="kd-sleg-n">' + c[0] + (i === SLOPE_C.length - 1 ? '+' : '') + '</text>').join('') + '</g>';
+  }
+  /* ölçüm çizgisinin kesit profili (açık çizgi): mesafeye göre kot, iniş-çıkış, en dik kesim */
+  kent.profileOf = function (pts) {
+    const L = G.len(pts), n = Math.max(2, Math.min(240, Math.round(L / 2))), out = [];
+    let acc = 0, seg = 0, s0 = 0;
+    for (let i = 0; i <= n; i++) {
+      const t = L * i / n;
+      while (seg < pts.length - 2 && s0 + Math.hypot(pts[seg + 1][0] - pts[seg][0], pts[seg + 1][1] - pts[seg][1]) < t) { s0 += Math.hypot(pts[seg + 1][0] - pts[seg][0], pts[seg + 1][1] - pts[seg][1]); seg++; }
+      const a = pts[seg], b = pts[seg + 1], sl = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, f = Math.min(1, Math.max(0, (t - s0) / sl));
+      const e = kent.terrainAt([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+      if (e == null) return null;
+      out.push([t, e]);
+    }
+    let up = 0, down = 0, steep = 0, lo = Infinity, hi = -Infinity;
+    const win = Math.max(1, Math.round(10 / (L / n))); // ≈ 10 m tabanda eğim
+    out.forEach((q, i) => { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); if (i) { const d = q[1] - out[i - 1][1]; if (d > 0) up += d; else down -= d; } if (i >= win) steep = Math.max(steep, Math.abs(q[1] - out[i - win][1]) / (q[0] - out[i - win][0]) * 100); });
+    void acc;
+    return { pts: out, L: L, up: up, down: down, steep: steep, lo: lo, hi: hi, avg: L ? (out[out.length - 1][1] - out[0][1]) / L * 100 : 0 };
+  };
+  function profilePanel(ms, R) {
+    if (!ms || ms.closed || ms.pts.length < 2 || !kent.terrainAt || kent.terrainAt(ms.pts[0]) == null) return '';
+    const pr = kent.profileOf(ms.pts); if (!pr || pr.L < 1) return '';
+    const W = 320, H = 132, x = 70, y = R.height - H - 34, pw = W - 60, ph = 62, px = x + 44, py = y + 40;
+    const span = Math.max(2, pr.hi - pr.lo), lo = pr.lo - span * 0.1, hs = span * 1.2;
+    const P = (q) => (px + q[0] / pr.L * pw).toFixed(1) + ' ' + (py + ph - (q[1] - lo) / hs * ph).toFixed(1);
+    return '<g class="kd-noev kd-prof"><rect x="' + x + '" y="' + y + '" width="' + W + '" height="' + H + '" rx="12" class="kd-prof-bg"/>' +
+      '<text x="' + (x + 12) + '" y="' + (y + 18) + '" class="kd-prof-t">Kesit · ' + nf(pr.L, 0) + ' m · ↗ ' + nf(pr.up, 1) + ' m ↘ ' + nf(pr.down, 1) + ' m</text>' +
+      '<text x="' + (x + 12) + '" y="' + (y + 32) + '" class="kd-prof-s">ort. %' + nf(Math.abs(pr.avg), 1) + ' · en dik %' + nf(pr.steep, 1) + '</text>' +
+      '<path d="M' + px + ' ' + (py + ph) + 'L' + pr.pts.map(P).join('L') + 'L' + (px + pw) + ' ' + (py + ph) + 'Z" class="kd-prof-a"/>' +
+      '<path d="M' + pr.pts.map(P).join('L') + '" class="kd-prof-l"/>' +
+      '<text x="' + (px - 5) + '" y="' + (py + 4) + '" class="kd-prof-n" text-anchor="end">' + nf(lo + hs, 0) + '</text>' +
+      '<text x="' + (px - 5) + '" y="' + (py + ph) + '" class="kd-prof-n" text-anchor="end">' + nf(lo, 0) + '</text>' +
+      '<text x="' + px + '" y="' + (py + ph + 13) + '" class="kd-prof-n">0</text><text x="' + (px + pw) + '" y="' + (py + ph + 13) + '" class="kd-prof-n" text-anchor="end">' + nf(pr.L, 0) + ' m</text></g>';
+  }
+  function contours(R, vb) {
+    const g = terGrid(R); if (!g) return '';
+    const key = g.key;
+    if (key === TER.key) return TER.svg;
+    const cs = g.cs, nx = g.nx, ny = g.ny, E = g.E, lo = g.lo, hi = g.hi, miss = 0;
+    void vb;
     TER.key = key; TER.lo = lo; TER.hi = hi;
     if (!isFinite(lo) || hi - lo < 0.5) { TER.svg = ''; TER.iv = 0; return ''; }
     const m2px = rt.dz.k, range = hi - lo;
@@ -400,8 +469,10 @@
       const fp = pl ? pl.map((q) => [(q[1] - go.lon) * kx0, (q[0] - go.lat) * kent.KY]) : (function () { const cx = (kk.lon - go.lon) * kx0, cy = (kk.lat - go.lat) * kent.KY; return G.rect(cx - dm.w / 2, cy - dm.h / 2, cx + dm.w / 2, cy + dm.h / 2); })();
       out.push('<path d="' + path(fp, R, true) + '" class="kd-frame"/>');
     }
-    // arazi eş yükselti eğrileri
-    if (k.contours) { terEnsure(viewBox(R)); out.push(contours(R, viewBox(R))); }
+    // arazi: eğim haritası ve eş yükselti eğrileri
+    if (k.contours || k.slope || k.terrain) terEnsure(viewBox(R));
+    if (k.slope) out.push(slopeImg(R));
+    if (k.contours) out.push(contours(R, viewBox(R)));
     vis.filter((o) => o.t === 'demo').forEach((o) => out.push('<path d="' + path(o.pts, R, true) + '" class="kd-demo' + (S(o) ? ' sel' : '') + '"/>'));
     // proje sınırı, zonlar, istatistik zonları
     vis.filter((o) => o.t === 'site').forEach((o) => out.push('<path d="' + path(o.pts, R, true) + '" class="kd-site' + (S(o) ? ' sel' : '') + '"/>'));
@@ -493,6 +564,7 @@
       const n = ms.closed ? ms.pts.length : ms.pts.length - 1;
       for (let i = 0; i < n; i++) { const a = ms.pts[i], b = ms.pts[(i + 1) % ms.pts.length], q = toS([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], R); out.push('<text x="' + q[0].toFixed(1) + '" y="' + (q[1] - 7).toFixed(1) + '" class="kd-dim">' + nf(Math.hypot(b[0] - a[0], b[1] - a[1]), 1) + ' m</text>'); }
       ms.pts.forEach((p2) => { const q = toS(p2, R); out.push('<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="3.5" class="kd-dv"/>'); });
+      if (!ms.live && (k.contours || k.slope || k.terrain)) out.push(profilePanel(ms, R));
       const last = toS(ms.pts[ms.pts.length - 1], R), tot = G.len(ms.pts, ms.closed);
       out.push('<text x="' + (last[0] + 10).toFixed(1) + '" y="' + (last[1] + 18).toFixed(1) + '" class="kd-dim kd-dim-l">Σ ' + nf(tot, 1) + ' m' + (ms.closed && ms.pts.length > 2 ? ' · ' + nf(G.area(ms.pts)) + ' m² (' + nf(G.area(ms.pts) / 10000, 2) + ' ha)' : '') + '</text>');
     }
@@ -523,6 +595,7 @@
       const el = (k.contours || k.terrain) && kent.terrainAt ? kent.terrainAt(c) : null;
       out.push('<text x="12" y="' + (R.height - 12) + '" class="kd-coord">' + txt + 'x ' + nf(c[0], 1) + ' · y ' + nf(c[1], 1) + ' m' + (el == null ? '' : ' · kot ' + nf(el, 1) + ' m') + '</text>');
     }
+    if (k.slope) out.push(slopeLegend(R));
     layer.innerHTML = out.join('');
     rt.dsnEl.dataset.tool = k.dtool;
     rt.dsnEl.classList.toggle('kd-panning', !!(rt.ed.drag && rt.ed.drag.kind === 'pan'));

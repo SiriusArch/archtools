@@ -259,6 +259,11 @@
 .kd-cnt { fill: none; stroke: #8A5A2B; stroke-width: 0.7; opacity: 0.55; }
 .kd-cnt.maj { stroke-width: 1.3; opacity: 0.75; }
 .kd-cnt-l { font: 600 9.5px var(--f-body); fill: #6E4520; text-anchor: middle; dominant-baseline: middle; paint-order: stroke; stroke: rgba(255,255,255,0.85); stroke-width: 2.5px; }
+.kd-sleg-bg, .kd-prof-bg { fill: rgba(255,255,255,0.82); stroke: rgba(23,24,27,0.10); }
+.kd-sleg-t, .kd-prof-t { font: 700 11px var(--f-body); fill: var(--ink); }
+.kd-sleg-n, .kd-prof-n, .kd-prof-s { font: 600 9.5px var(--f-body); fill: var(--ink-2); }
+.kd-prof-a { fill: rgba(231, 111, 81, .16); stroke: none; }
+.kd-prof-l { fill: none; stroke: #E76F51; stroke-width: 1.8; stroke-linejoin: round; }
 .kd-coord { font: 600 11.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--bg-2); stroke-width: 3px; }
 
 /* yüzen cam arayüz */

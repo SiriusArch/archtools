@@ -241,7 +241,7 @@ export function build(data, styleKey, skip) {
   model = new THREE.Group();
   model.name = 'Kentdoku';
   const { w, h } = data.meta;
-  streamMode = !!data.meta.stream;
+  streamMode = !!data.meta.stream; dataMeta = data.meta;
   size = streamMode ? 1500 : Math.max(w, h);
   scene.background = null;
   chunkGroups.clear();
@@ -306,17 +306,42 @@ export function build(data, styleKey, skip) {
   tilesNow();
 }
 
+/* arazi açıkken dışa aktarımda düz zemin kutusu yerine kotlu arazi ağı ('Arazi'):
+   sınırlı alanda alan boyunca, sınırsız kipte görünen bölgede (en çok 3 km), ≈ 250 × 250 ızgara */
+let dataMeta = null;
+function terrainMesh() {
+  let x0, y0, x1, y1;
+  if (dataMeta && !dataMeta.stream) { x0 = -dataMeta.w / 2; x1 = dataMeta.w / 2; y0 = -dataMeta.h / 2; y1 = dataMeta.h / 2; }
+  else { const vi = viewInfo(), r = Math.min(1500, Math.max(150, vi ? vi.r : 500)); x0 = (vi ? vi.x : 0) - r; x1 = (vi ? vi.x : 0) + r; y0 = (vi ? vi.y : 0) - r; y1 = (vi ? vi.y : 0) + r; }
+  const cell = Math.max(2, Math.max(x1 - x0, y1 - y0) / 250), nx = Math.round((x1 - x0) / cell), ny = Math.round((y1 - y0) / cell);
+  const g = new THREE.PlaneGeometry(x1 - x0, y1 - y0, nx, ny), pa = g.attributes.position, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  for (let i = 0; i < pa.count; i++) pa.setZ(i, tz(cx + pa.getX(i), cy + pa.getY(i)) - 0.05);
+  g.rotateX(-Math.PI / 2); g.translate(cx, 0, -cy); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xd9d4c7, roughness: 1 }));
+  m.name = 'Arazi';
+  return m;
+}
+function withTerrain(fn) {
+  if (!ter.on || ter.z0 == null || !model) return fn();
+  const z = model.getObjectByName('Zemin'), t = terrainMesh();
+  if (z) model.remove(z);
+  model.add(t);
+  const done = () => { model.remove(t); t.geometry.dispose(); t.material.dispose(); if (z) model.add(z); };
+  try { const r = fn(); if (r && r.then) return r.then((v) => { done(); return v; }, (e) => { done(); throw e; }); done(); return r; } catch (e) { done(); throw e; }
+}
 export function exportOBJ() {
-  return new OBJExporter().parse(model);
+  return withTerrain(() => new OBJExporter().parse(model));
 }
 export function exportGLB() {
-  return new Promise((res, rej) => new GLTFExporter().parse(model, r => res(r), e => rej(e), { binary: true }));
+  return withTerrain(() => new Promise((res, rej) => new GLTFExporter().parse(model, r => res(r), e => rej(e), { binary: true })));
 }
 /** 3B baskı için: yalnızca zemin ve binalar, ikili STL (birim metre) */
 export async function exportSTL() {
   const { STLExporter } = await import('three/addons/exporters/STLExporter.js');
   const g = new THREE.Group();
-  for (const o of model.children) if (o.name === 'Zemin' || o.name === 'Binalar') g.add(o.clone());
+  const T = ter.on && ter.z0 != null ? terrainMesh() : null;
+  if (T) g.add(T);
+  for (const o of model.children) if ((o.name === 'Zemin' && !T) || o.name === 'Binalar') g.add(o.clone());
   g.updateMatrixWorld(true);
   return new STLExporter().parse(g, { binary: true });
 }

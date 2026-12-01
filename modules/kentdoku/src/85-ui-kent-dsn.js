@@ -150,9 +150,23 @@
         ui.btn('', { icon: 'copy', title: 'Çoğalt (Ctrl+D)', onclick: () => c.kentDup() }),
         ui.btn('', { icon: 'trash', title: 'Sil (Delete)', onclick: () => c.kentDel(), disabled: !!o.lock })));
   }
+  // zemin kotu (arazi verisi yüklüyse): kapalı biçimde köşeler + ağırlık merkezi, çizgide kesit eğimi
+  function groundRows(o, closed) {
+    if (!kent.terrainAt || !o.pts || !o.pts.length || kent.terrainAt(o.pts[0]) == null) return [];
+    if (!closed) {
+      if (o.pts.length < 2 || !kent.profileOf) return [];
+      const pr = kent.profileOf(o.pts); if (!pr) return [];
+      return [['Zemin kotu', nf(pr.lo, 1) + ' – ' + nf(pr.hi, 1) + ' m'], ['Eğim', 'ort. %' + nf(Math.abs(pr.avg), 1) + ' · en dik %' + nf(pr.steep, 1)]];
+    }
+    const pts = o.pts.concat([G.centroid(o.pts)]), z = pts.map((q) => kent.terrainAt(q)).filter((v) => v != null);
+    if (!z.length) return [];
+    const lo = Math.min.apply(null, z), hi = Math.max.apply(null, z), b = G.bbox(o.pts), dg = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) || 1;
+    return [['Zemin kotu', nf(lo, 1) + ' – ' + nf(hi, 1) + ' m'], ['Kot farkı', nf(hi - lo, 1) + ' m · ≈ %' + nf((hi - lo) / dg * 100, 1)]];
+  }
   function geomInfo(o) {
     const closed = o.pts.length > 2 && o.t !== 'road' && o.t !== 'treeline';
-    return closed ? kv([['Alan', nf(G.area(o.pts)) + ' m² · ' + nf(G.area(o.pts) / 10000, 2) + ' ha'], ['Çevre', nf(G.len(o.pts, true), 1) + ' m'], ['Köşe', String(o.pts.length)]]) : kv([['Uzunluk', nf(G.len(o.pts), 1) + ' m'], ['Nokta', String(o.pts.length)]]);
+    const gr = o.t === 'ref' ? [] : groundRows(o, closed);
+    return closed ? kv([['Alan', nf(G.area(o.pts)) + ' m² · ' + nf(G.area(o.pts) / 10000, 2) + ' ha'], ['Çevre', nf(G.len(o.pts, true), 1) + ' m'], ['Köşe', String(o.pts.length)]].concat(gr)) : kv([['Uzunluk', nf(G.len(o.pts), 1) + ' m'], ['Nokta', String(o.pts.length)]].concat(gr));
   }
 
   function zonePanel(state, o) {

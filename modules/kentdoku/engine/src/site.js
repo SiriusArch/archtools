@@ -1,6 +1,8 @@
 // Kentdoku - alan özeti: iklim, rüzgar, güneş, arazi, hava kalitesi, deprem
 // Kaynaklar: Open-Meteo (ERA5 iklim, Copernicus DEM, CAMS hava kalitesi), USGS deprem kataloğu.
 
+import * as Terrain from './terrain.js';
+
 const DIRS = ['K', 'KKD', 'KD', 'DKD', 'D', 'DGD', 'GD', 'GGD', 'G', 'GGB', 'GB', 'BGB', 'B', 'BKB', 'KB', 'KKB'];
 export const AYLAR = ['O', 'Ş', 'M', 'N', 'M', 'H', 'T', 'A', 'E', 'E', 'K', 'A'];
 
@@ -77,7 +79,34 @@ async function climate(lat, lon) {
 }
 
 const TOPO_N = 10;
+/* Yüksek çözünürlüklü arazi: Terrarium karoları (z14 ≈ 7 m/piksel) alan boyunca ≈ 160 × 160 ızgarada örneklenir.
+   Ulaşılamazsa Open-Meteo'nun 10 × 10 noktası kullanılır. */
 async function terrain(lat, lon, w, h) {
+  try { const t = await terrainHi(lat, lon, w, h); if (t) return t; } catch (e) { /* Open-Meteo'ya düş */ }
+  return terrainLo(lat, lon, w, h);
+}
+async function terrainHi(lat, lon, w, h) {
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), KY = 110574;
+  const cell = Math.max(4, Math.max(w, h) / 160), nx = Math.round(w / cell) + 1, ny = Math.round(h / cell) + 1;
+  await Terrain.ensure(lon - w / 2 / kx - 1e-4, lat - h / 2 / KY - 1e-4, lon + w / 2 / kx + 1e-4, lat + h / 2 / KY + 1e-4, 14);
+  const g = new Float32Array(nx * ny);
+  let min = Infinity, max = -Infinity;
+  for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
+    const e = Terrain.sample(lat + (r / (ny - 1) - 0.5) * h / KY, lon + (c / (nx - 1) - 0.5) * w / kx);
+    if (e == null) return null;
+    g[r * nx + c] = e; if (e < min) min = e; if (e > max) max = e;
+  }
+  // en büyük eğim: ≈ 20 m tabanda (piksel gürültüsü eğimi şişirmesin)
+  const dx = w / (nx - 1), dy = h / (ny - 1), sx = Math.max(1, Math.round(20 / dx)), sy = Math.max(1, Math.round(20 / dy));
+  let grade = 0;
+  for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) {
+    if (c + sx < nx) grade = Math.max(grade, Math.abs(g[r * nx + c + sx] - g[r * nx + c]) / (dx * sx));
+    if (r + sy < ny) grade = Math.max(grade, Math.abs(g[(r + sy) * nx + c] - g[r * nx + c]) / (dy * sy));
+  }
+  const center = g[Math.floor(ny / 2) * nx + Math.floor(nx / 2)];
+  return { z: g, nx, ny, N: null, w, h, min, max, relief: max - min, grade: grade * 100, center, contours: contourGrid(g, nx, ny, w, h, min, max), source: 'Terrarium' };
+}
+async function terrainLo(lat, lon, w, h) {
   const kx = 111320 * Math.cos(lat * Math.PI / 180), KY = 110574, N = TOPO_N;
   const las = [], los = [];
   for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
@@ -93,7 +122,7 @@ async function terrain(lat, lon, w, h) {
     if (r < N - 1) grade = Math.max(grade, Math.abs(z[(r + 1) * N + c] - z[r * N + c]) / dy);
   }
   const mid = z[Math.floor(N / 2) * N + Math.floor(N / 2)];
-  return { z, N, w, h, min, max, relief: max - min, grade: grade * 100, center: mid, contours: contours(z, N, w, h, min, max) };
+  return { z, N, w, h, min, max, relief: max - min, grade: grade * 100, center: mid, contours: contours(z, N, w, h, min, max), source: 'Open-Meteo' };
 }
 
 // Bilineer büyütme + marching squares ile eşyükselti eğrileri
@@ -106,12 +135,18 @@ function contours(z, N, w, h, min, max) {
     const s = t => t * t * (3 - 2 * t), a = s(tr), b = s(tc);
     g[r * M + c] = z[r0 * N + c0] * (1 - a) * (1 - b) + z[r0 * N + c0 + 1] * (1 - a) * b + z[(r0 + 1) * N + c0] * a * (1 - b) + z[(r0 + 1) * N + c0 + 1] * a * b;
   }
-  const X = c => -w / 2 + c / (M - 1) * w, Y = r => -h / 2 + r / (M - 1) * h;
+  return contourGrid(g, M, M, w, h, min, max);
+}
+/** düzenli ızgarada (nx × ny, satır = güneyden kuzeye) kare yürütme; segmentler yerel metrede (merkez 0, 0) */
+export function contourGrid(g, nx, ny, w, h, min, max) {
+  const relief = max - min;
+  const interval = relief < 6 ? 0.5 : relief < 15 ? 1 : relief < 40 ? 2 : relief < 100 ? 5 : relief < 300 ? 10 : 25;
+  const X = c => -w / 2 + c / (nx - 1) * w, Y = r => -h / 2 + r / (ny - 1) * h;
   const levels = [];
   for (let lv = Math.ceil(min / interval) * interval; lv <= max; lv += interval) {
     const segs = [];
-    for (let r = 0; r < M - 1; r++) for (let c = 0; c < M - 1; c++) {
-      const v = [g[r * M + c], g[r * M + c + 1], g[(r + 1) * M + c + 1], g[(r + 1) * M + c]];
+    for (let r = 0; r < ny - 1; r++) for (let c = 0; c < nx - 1; c++) {
+      const v = [g[r * nx + c], g[r * nx + c + 1], g[(r + 1) * nx + c + 1], g[(r + 1) * nx + c]];
       const P = [[X(c), Y(r)], [X(c + 1), Y(r)], [X(c + 1), Y(r + 1)], [X(c), Y(r + 1)]];
       const pts = [];
       for (let e = 0; e < 4; e++) {

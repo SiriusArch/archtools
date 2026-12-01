@@ -26,7 +26,7 @@
 
   function reset(o) {
     S.origin = o ? { lat: o.lat, lon: o.lon } : null;
-    S.cells = new Map(); S.queue = []; S.ver++;
+    S.cells = new Map(); S.queue = []; S.ver++; S.active = 0; // eski istekler sonuçlanınca yok sayılır, sayaçtan düşülmez
     rebuild();
   }
   // hücre verisini başlangıç düzlemine çevir
