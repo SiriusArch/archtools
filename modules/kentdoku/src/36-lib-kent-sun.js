@@ -64,8 +64,11 @@
   /* ---------------- gölge ---------------- */
   /* düz zemine (z=0) düşen gölge: ayak izi + her kenarın tepe noktalarının izdüşümüyle oluşan dörtgen.
      Parçaların birleşimi gerçek gölgedir (içbükey biçimlerde de doğru). Delikler gölgede kalır (avlu da gölgelenir). */
-  function shadowPieces(pr, s) {
+  /* arazide (gz: [x, y] → zemin kotu, m; pr.e: binanın oturduğu kot): her köşenin izdüşümü, gölge ucunun düştüğü
+     yerin kotuna göre birkaç adımda çözülür (yokuş aşağı uzar, yokuş yukarı kısalır). Tepelerin kendi gölgesi yoktur. */
+  function shadowPieces(pr, s, gz) {
     if (s.alt <= 0.5) return [];
+    if (gz && pr.e != null) return shadowPiecesT(pr, s, gz);
     const top = (pr.z1) / Math.tan(s.alt * D2R), bot = Math.max(0, pr.z0 || 0) / Math.tan(s.alt * D2R);
     const az = s.az * D2R, ux = -Math.sin(az), uy = -Math.cos(az); // güneşin tersine
     const out = [];
@@ -75,6 +78,19 @@
       const a = ring[i], b = ring[(i + 1) % n];
       out.push([[a[0] + ux * bot, a[1] + uy * bot], [b[0] + ux * bot, b[1] + uy * bot], [b[0] + ux * top, b[1] + uy * top], [a[0] + ux * top, a[1] + uy * top]]);
     }
+    return out;
+  }
+  function shadowPiecesT(pr, s, gz) {
+    const tn = Math.tan(s.alt * D2R), az = s.az * D2R, ux = -Math.sin(az), uy = -Math.cos(az);
+    const proj = (a, Z) => {
+      let t = Math.max(0, (Z - gz(a)) / tn);
+      for (let k = 0; k < 4; k++) { const g = gz([a[0] + ux * t, a[1] + uy * t]); const t2 = Math.max(0, (Z - g) / tn); if (Math.abs(t2 - t) < 0.2) { t = t2; break; } t = Math.min(t2, t * 3 + 50); }
+      return [a[0] + ux * t, a[1] + uy * t];
+    };
+    const ring = pr.pts, zt = pr.e + pr.z1, zb = pr.e + Math.max(0, pr.z0 || 0), out = [];
+    const T = ring.map((a) => proj(a, zt)), B = pr.z0 > 0 ? ring.map((a) => proj(a, zb)) : ring;
+    if (!(pr.z0 > 0)) out.push(ring);
+    for (let i = 0, n = ring.length; i < n; i++) { const j = (i + 1) % n; out.push([B[i], B[j], T[j], T[i]]); }
     return out;
   }
   function inPoly(x, y, p) {
@@ -90,13 +106,13 @@
   /* zeminde doğrudan güneş saati.
      grid: { x0, y0, cell, nx, ny, mask?: Uint8Array (1 → hesapla) }, prisms, times: [{ alt, az }], step (saat)
      Dönen: Float32Array (her hücre için saat). Her zaman adımında gölge parçaları kovalara (bucket) dağıtılır. */
-  function sunHoursGrid(grid, prisms, times, step) {
+  function sunHoursGrid(grid, prisms, times, step, gz) {
     const N = grid.nx * grid.ny, out = new Float32Array(N), cell = grid.cell;
     const B = Math.max(8, cell * 8); // kova ölçüsü (m)
     for (const s of times) {
       if (s.alt <= 0.5) continue;
       const pieces = [];
-      for (const pr of prisms) for (const p of shadowPieces(pr, s)) pieces.push({ p: p, b: bboxOf(p) });
+      for (const pr of prisms) for (const p of shadowPieces(pr, s, gz)) pieces.push({ p: p, b: bboxOf(p) });
       // kovalar
       const buckets = new Map();
       for (let k = 0; k < pieces.length; k++) {
@@ -123,7 +139,9 @@
   /* ---------------- ufuk ve cephe ---------------- */
   /* p noktasından (yükseklik z) az yönündeki ışının engel prizmalarıyla kesişiminden en büyük yükseklik açısı.
      36 ya da 72 yön; prizmanın her kenarıyla 2B ışın kesişimi (en yakın değil, en dik açılı olan alınır). */
-  function horizon(p, z, prisms, nDir, maxD, skip) {
+  /* gz verilirse z ve prizma tepeleri mutlak kottur (pr.e + pr.z1); arazinin kendisi de ufku kapatır
+     (her yönde 400 m'ye dek artan adımlarla zemin örneklenir). */
+  function horizon(p, z, prisms, nDir, maxD, skip, gz) {
     const n = nDir || 72, hz = new Float32Array(n), md = maxD || 400;
     for (let k = 0; k < n; k++) {
       const a = k * 2 * Math.PI / n, dx = Math.sin(a), dy = Math.cos(a);
@@ -145,10 +163,11 @@
           if (Math.abs(den) < 1e-12) continue;
           const t = ((A[0] - p[0]) * ey - (A[1] - p[1]) * ex) / den, u = ((A[0] - p[0]) * dy - (A[1] - p[1]) * dx) / den;
           if (t < 0.05 || t > md || u < 0 || u > 1) continue;
-          const ang = Math.atan2(pr.z1 - z, t);
+          const ang = Math.atan2((gz && pr.e != null ? pr.e : 0) + pr.z1 - z, t);
           if (ang > best) best = ang;
         }
       }
+      if (gz) for (let d = 12; d <= md; d *= 1.35) { const g = gz([p[0] + dx * d, p[1] + dy * d]); const ang = Math.atan2(g - z, d); if (ang > best) best = ang; }
       hz[k] = best;
     }
     return hz;

@@ -214,7 +214,7 @@
   /* ölçüm çizgisinin kesit profili (açık çizgi): mesafeye göre kot, iniş-çıkış, en dik kesim */
   kent.profileOf = function (pts) {
     const L = G.len(pts), n = Math.max(2, Math.min(240, Math.round(L / 2))), out = [];
-    let acc = 0, seg = 0, s0 = 0;
+    let seg = 0, s0 = 0;
     for (let i = 0; i <= n; i++) {
       const t = L * i / n;
       while (seg < pts.length - 2 && s0 + Math.hypot(pts[seg + 1][0] - pts[seg][0], pts[seg + 1][1] - pts[seg][1]) < t) { s0 += Math.hypot(pts[seg + 1][0] - pts[seg][0], pts[seg + 1][1] - pts[seg][1]); seg++; }
@@ -226,7 +226,6 @@
     let up = 0, down = 0, steep = 0, lo = Infinity, hi = -Infinity;
     const win = Math.max(1, Math.round(10 / (L / n))); // ≈ 10 m tabanda eğim
     out.forEach((q, i) => { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); if (i) { const d = q[1] - out[i - 1][1]; if (d > 0) up += d; else down -= d; } if (i >= win) steep = Math.max(steep, Math.abs(q[1] - out[i - win][1]) / (q[0] - out[i - win][0]) * 100); });
-    void acc;
     return { pts: out, L: L, up: up, down: down, steep: steep, lo: lo, hi: hi, avg: L ? (out[out.length - 1][1] - out[0][1]) / L * 100 : 0 };
   };
   function profilePanel(ms, R) {
@@ -244,18 +243,16 @@
       '<text x="' + (px - 5) + '" y="' + (py + ph) + '" class="kd-prof-n" text-anchor="end">' + nf(lo, 0) + '</text>' +
       '<text x="' + px + '" y="' + (py + ph + 13) + '" class="kd-prof-n">0</text><text x="' + (px + pw) + '" y="' + (py + ph + 13) + '" class="kd-prof-n" text-anchor="end">' + nf(pr.L, 0) + ' m</text></g>';
   }
-  function contours(R, vb) {
+  function contours(R) {
     const g = terGrid(R); if (!g) return '';
     const key = g.key;
     if (key === TER.key) return TER.svg;
-    const cs = g.cs, nx = g.nx, ny = g.ny, E = g.E, lo = g.lo, hi = g.hi, miss = 0;
-    void vb;
+    const cs = g.cs, nx = g.nx, ny = g.ny, E = g.E, lo = g.lo, hi = g.hi;
     TER.key = key; TER.lo = lo; TER.hi = hi;
     if (!isFinite(lo) || hi - lo < 0.5) { TER.svg = ''; TER.iv = 0; return ''; }
-    const m2px = rt.dz.k, range = hi - lo;
+    const range = hi - lo;
     let iv = IVS.find((v) => range / v <= 30) || 500;
     // ekranda eğriler en az ~6 px aralıklı olsun (dik yamaçta yoğunlaşmasın)
-    void m2px;
     TER.iv = iv;
     const minor = [], major = [], labels = [];
     const lerp = (a, b, c) => (c - a) / (b - a);
@@ -286,7 +283,6 @@
     }
     TER.svg = '<g class="kd-noev kd-cont">' + (minor.join('') ? '<path d="' + minor.join('') + '" class="kd-cnt"/>' : '') + (major.join('') ? '<path d="' + major.join('') + '" class="kd-cnt maj"/>' : '') +
       labels.map((q) => '<text x="' + q[0].toFixed(1) + '" y="' + q[1].toFixed(1) + '" class="kd-cnt-l">' + Math.round(q[2]) + '</text>').join('') + '</g>';
-    void miss;
     return TER.svg;
   }
   ctl.kentContourInfo = () => ({ iv: TER.iv, lo: TER.lo, hi: TER.hi });
@@ -402,7 +398,41 @@
   ctl.kentDsnFit = fit;
 
   /* ---------------- renk ---------------- */
-  const FUNC_COL = {}; D.FUNCS.forEach((f) => { FUNC_COL[f.id] = f.color; });
+  /* otopark yerleşimi: otomatik düzende son seçilen yön/açı/sıra nesne başına saklanır; sürüklenirken (canlı) arama
+     yapılmaz, bu düzen yeni biçime uygulanır. Bırakınca en iyisi yeniden aranır. */
+  const parkLast = {};
+  function parkL(o) {
+    const p = Object.assign(D.parkDefaults(), o.park || {});
+    if (p.kind !== 'acik') return null;
+    const live = rt.ed.live && rt.ed.live[o.id];
+    if (live && p.layout === 'oto' && parkLast[o.id]) return D.parkLayout(o.pts, Object.assign({}, p, parkLast[o.id]));
+    const L = D.parkLayout(o.pts, p);
+    if (L.auto) parkLast[o.id] = L.auto;
+    return L;
+  }
+  kent.dsnPark = parkL;
+  /* işlevler: hazır listeye kullanıcının tanımladıkları eklenir (project.kent.funcs) */
+  function funcList() { return D.FUNCS.concat(P().funcs || []); }
+  const funcOf = (id) => funcList().find((f) => f.id === id);
+  kent.funcList = funcList;
+  kent.funcLabel = (id) => (funcOf(id) || {}).label || id || 'Konut';
+  const FPAL = ['#6C8EBF', '#C77DBA', '#D4A373', '#5FA8A0', '#B5838D', '#8D99AE', '#E5989B', '#90BE6D', '#F9C74F', '#577590'];
+  ctl.kentFuncNew = function (label) {
+    const name = String(label || '').trim().slice(0, 40);
+    if (!name) return null;
+    const ex = funcList().find((f) => f.label.toLocaleLowerCase('tr') === name.toLocaleLowerCase('tr'));
+    if (ex) return ex.id;
+    const list = (P().funcs || []).slice(), id = 'u_' + Date.now().toString(36).slice(-6) + Math.random().toString(36).slice(2, 4);
+    list.push({ id: id, label: name, color: FPAL[list.length % FPAL.length] });
+    kd({ op: 'funcs', funcs: list });
+    return id;
+  };
+  ctl.kentFuncUpd = function (id, patch) { kd({ op: 'funcs', funcs: (P().funcs || []).map((f) => (f.id === id ? Object.assign({}, f, patch) : f)) }); };
+  ctl.kentFuncDel = function (id) {
+    const used = objs().filter((o) => o.func === id).map((o) => o.id);
+    if (used.length) kd({ op: 'upd', ids: used, patch: { func: 'konut' } });
+    kd({ op: 'funcs', funcs: (P().funcs || []).filter((f) => f.id !== id) });
+  };
   const RAMP = ['#F1EEDF', '#F6D98B', '#F2B55E', '#E8894A', '#D45B3C', '#A23B3B', '#6E2B3E'];
   const TYP_COL = { lamel: '#7EA8D8', L: '#8AB17D', U: '#E9C46A', O: '#E76F51', nokta: '#B6A6E0' };
   const LVL_COL = { basic: '#E9C46A', detailed: '#F4A261', volume: '#D9D5CC', context: '#BDBAB2' };
@@ -414,8 +444,9 @@
     if (by === 'typ') return TYP_COL[b.typ] || '#D9D5CC';
     if (by === 'lvl') return LVL_COL[b.lvl] || '#E9C46A';
     if (by === 'area') return ramp(G.footArea(b) / 2500);
+    if (b.color && (by === 'func' || by === 'none')) return b.color; // kullanıcının verdiği renk
     if (by === 'none') return '#E6E2D8';
-    return FUNC_COL[b.func] || '#E9C46A';
+    return (funcOf(b.func) || {}).color || '#E9C46A';
   }
   kent.dsnColor = bldColor;
   kent.dsnLegend = function (by) {
@@ -425,7 +456,12 @@
     if (by === 'typ') return D.TYPOLOGIES.map((t) => [TYP_COL[t.id], t.label]).concat([['#D9D5CC', 'Elle çizilen']]);
     if (by === 'lvl') return [[LVL_COL.basic, 'Kütle (katlı)'], [LVL_COL.detailed, 'Ayrıntılı (tip plan)'], [LVL_COL.volume, 'Nötr kütle'], [LVL_COL.context, 'Bağlam']];
     if (by === 'none') return [];
-    return D.FUNCS.map((f) => [f.color, f.label]);
+    const rows = funcList().map((f) => [f.color, f.label]);
+    // elle renk verilmiş binalar: renk başına bir satır (adlarıyla)
+    const byCol = {};
+    objs().filter((o) => o.t === 'bld' && o.color && !o.hide).forEach((o) => { (byCol[o.color] = byCol[o.color] || []).push(o.name || 'Bina'); });
+    Object.keys(byCol).forEach((c) => rows.push([c, byCol[c].slice(0, 2).join(', ') + (byCol[c].length > 2 ? ' +' + (byCol[c].length - 2) : '')]));
+    return rows;
   };
 
   /* ---------------- çizim ---------------- */
@@ -472,7 +508,7 @@
     // arazi: eğim haritası ve eş yükselti eğrileri
     if (k.contours || k.slope || k.terrain) terEnsure(viewBox(R));
     if (k.slope) out.push(slopeImg(R));
-    if (k.contours) out.push(contours(R, viewBox(R)));
+    if (k.contours) out.push(contours(R));
     vis.filter((o) => o.t === 'demo').forEach((o) => out.push('<path d="' + path(o.pts, R, true) + '" class="kd-demo' + (S(o) ? ' sel' : '') + '"/>'));
     // proje sınırı, zonlar, istatistik zonları
     vis.filter((o) => o.t === 'site').forEach((o) => out.push('<path d="' + path(o.pts, R, true) + '" class="kd-site' + (S(o) ? ' sel' : '') + '"/>'));
@@ -488,11 +524,27 @@
     vis.filter((o) => o.t === 'parking').forEach((o) => {
       out.push('<path d="' + path(o.pts, R, true) + '" class="kd-lot' + (S(o) ? ' sel' : '') + '"/>');
       const p = Object.assign(D.parkDefaults(), o.park || {});
-      if (p.kind === 'acik' && z.k > 0.9) {
-        const L = D.parkLayout(o.pts, p);
-        let d = '';
+      if (p.kind === 'acik' && z.k > 0.25) {
+        const L = parkL(o);
+        let d = '', ax = '', ar = '';
         L.spots.forEach((q) => { d += path(q, R, true); });
-        out.push('<path d="' + d + '" class="kd-spot"/>');
+        // manevra yolu: kesikli eksen ve yön okları (açılı park tek yönlüdür, 90° çift yönlü)
+        const ang = L.auto ? L.auto.angle : p.angle, one = ang !== 90;
+        L.aisles.forEach((a) => {
+          const m0 = [(a[0][0] + a[3][0]) / 2, (a[0][1] + a[3][1]) / 2], m1 = [(a[1][0] + a[2][0]) / 2, (a[1][1] + a[2][1]) / 2], len = Math.hypot(m1[0] - m0[0], m1[1] - m0[1]);
+          ax += path([m0, m1], R, false);
+          if (z.k > 0.6 && len > 12) {
+            const ux = (m1[0] - m0[0]) / len, uy = (m1[1] - m0[1]) / len, sz = 1.6;
+            for (let t = 8; t < len - 4; t += 18) {
+              const c0 = [m0[0] + ux * t, m0[1] + uy * t];
+              [1].concat(one ? [] : [-1]).forEach((sg) => { const tip = [c0[0] + ux * sz * sg, c0[1] + uy * sz * sg], bk = [c0[0] - ux * sz * sg, c0[1] - uy * sz * sg]; ar += path([[bk[0] - uy * sz, bk[1] + ux * sz], tip, [bk[0] + uy * sz, bk[1] - ux * sz]], R, false); });
+            }
+          }
+        });
+        const sw = Math.max(0.7, Math.min(1.6, z.k * 0.12)).toFixed(2);
+        out.push('<path d="' + d + '" class="kd-spot" stroke-width="' + sw + '"/>');
+        if (ax) out.push('<path d="' + ax + '" class="kd-aisle"/>');
+        if (ar) out.push('<path d="' + ar + '" class="kd-arrow"/>');
       }
     });
     vis.filter((o) => o.t === 'road').forEach((o) => {
@@ -537,15 +589,17 @@
         const c = toS(G.centroid(o.pts), R);
         out.push('<text x="' + c[0].toFixed(1) + '" y="' + (c[1] + 4).toFixed(1) + '" class="kd-lbl">' + (o.lvl === 'context' ? '' : o.floors + 'K') + '</text>');
       });
-      vis.filter((o) => o.t === 'parking').forEach((o) => { const c = toS(G.centroid(o.pts), R); out.push('<text x="' + c[0].toFixed(1) + '" y="' + (c[1] + 4).toFixed(1) + '" class="kd-lbl kd-lbl-s">P ' + D.parkCount(o) + '</text>'); });
+      vis.filter((o) => o.t === 'parking').forEach((o) => { const c = toS(G.centroid(o.pts), R); out.push('<text x="' + c[0].toFixed(1) + '" y="' + (c[1] + 4).toFixed(1) + '" class="kd-lbl kd-lbl-s">P ' + (function () { const L = parkL(o); return L ? L.count : D.parkCount(o); })() + '</text>'); });
       vis.filter((o) => o.t === 'zone' || o.t === 'stat').forEach((o) => { const c = toS(G.centroid(o.pts), R); out.push('<text x="' + c[0].toFixed(1) + '" y="' + (c[1] - 10).toFixed(1) + '" class="kd-lbl kd-lbl-z">' + esc(o.name) + '</text>'); });
     }
     // seçim tutamaçları
     if (k.dtool === 'select' && sel.length === 1) {
       const o = list.find((x) => x.id === sel[0]);
-      if (o) handlesOf(o, 1 / z.k, '2d').forEach((hd) => {
+      let drewBox = false;
+      if (o) handlesOf(o, 1 / z.k, '2d').sort((a, b) => (a.kind === 'sc' ? -1 : 0) - (b.kind === 'sc' ? -1 : 0)).forEach((hd) => {
         const q = toS(hd.p, R), X = q[0].toFixed(1), Y = q[1].toFixed(1);
-        if (hd.kind === 'vtx' || hd.kind === 'refScale') out.push('<rect x="' + (q[0] - 5.5).toFixed(1) + '" y="' + (q[1] - 5.5).toFixed(1) + '" width="11" height="11" rx="3" class="kd-vtx"/>');
+        if (hd.kind === 'sc') { if (!drewBox) { drewBox = true; out.push('<path d="' + path(hd.box, R, true) + '" class="kd-scbox"/>'); } out.push('<rect x="' + (q[0] - 4.5).toFixed(1) + '" y="' + (q[1] - 4.5).toFixed(1) + '" width="9" height="9" class="kd-sc"/>'); }
+        else if (hd.kind === 'vtx' || hd.kind === 'refScale') out.push('<rect x="' + (q[0] - 5.5).toFixed(1) + '" y="' + (q[1] - 5.5).toFixed(1) + '" width="11" height="11" rx="3" class="kd-vtx"/>');
         else if (hd.kind === 'mid') out.push('<g class="kd-mid" transform="translate(' + X + ' ' + Y + ')"><circle r="7"/><path d="M-3.5 0H3.5M0 -3.5V3.5"/></g>');
         else if (hd.kind === 'rot') { const c = toS(rotCenter(o), R); out.push('<path d="M' + c[0].toFixed(1) + ' ' + c[1].toFixed(1) + 'L' + X + ' ' + Y + '" class="kd-rotl"/><g class="kd-rot" transform="translate(' + X + ' ' + Y + ')"><circle r="8"/><path d="M-3.6 1.6A4 4 0 1 0 -1.8 -3.4M-1.8 -3.4L-4.6 -3.6M-1.8 -3.4L-2.2 -0.6"/></g>'); }
         else if (hd.kind === 'fUp' || hd.kind === 'fDn') out.push('<g class="kd-fl" transform="translate(' + X + ' ' + Y + ')"><circle r="9"/><path d="' + (hd.kind === 'fUp' ? 'M-4 0H4M0 -4V4' : 'M-4 0H4') + '"/></g>');
@@ -647,16 +701,35 @@
     }
     if (o.t === 'tree') return H;
     const closed = isPoly(o), n = closed ? o.pts.length : o.pts.length - 1;
-    o.pts.forEach((p, i) => H.push({ kind: 'vtx', i: i, p: p }));
-    for (let i = 0; i < n; i++) {
-      const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      if (mode === '3d') { if (closed) H.push({ kind: 'edge', i: i, p: m }); }
-      else H.push({ kind: 'mid', i: i, p: m });
+    /* ölçekleme kutusu: nesnenin kendi yönündeki çerçevesi; ekranda en az 64 px olacak kadar açılır.
+       Böylece uzaktan bakınca küçülen nesne de köşe / kenar tutamaçlarıyla rahatça boyutlandırılır. */
+    const F = G.frame(o.pts), fb = F.bb, w = fb.x1 - fb.x0, hh0 = fb.y1 - fb.y0, ext = Math.max(w, hh0) / mpp;
+    const compact = ext < 44, wide = o.pts.length >= 2;
+    if (wide && o.pts.length >= 2) {
+      const ex = Math.max(0, (64 * mpp - w) / 2) + 9 * mpp, ey = Math.max(0, (64 * mpp - hh0) / 2) + 9 * mpp;
+      const X = [fb.x0 - ex, (fb.x0 + fb.x1) / 2, fb.x1 + ex], Y = [fb.y0 - ey, (fb.y0 + fb.y1) / 2, fb.y1 + ey], A = [fb.x1, null, fb.x0], B = [fb.y1, null, fb.y0];
+      const lineLike = hh0 < 0.5; // tek doğrultulu çizgi: yalnız uzunluk yönünde
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+        if (i === 1 && j === 1) continue;
+        if (lineLike && j !== 1) continue;
+        if (mode === '3d' && (i === 1 || j === 1) && !lineLike) continue; // 3B'de yalnız köşeler
+        if (!lineLike && (i === 1 || j === 1) && ext < 70) continue;     // küçükken kenar ortaları yok
+        H.push({ kind: 'sc', p: F.toW([X[i], Y[j]]), ang: F.ang, c: [X[i], Y[j]], a: [i === 1 ? (fb.x0 + fb.x1) / 2 : A[i], j === 1 ? (fb.y0 + fb.y1) / 2 : B[j]], mx: i !== 1, my: j !== 1, box: [F.toW([fb.x0 - ex, fb.y0 - ey]), F.toW([fb.x1 + ex, fb.y0 - ey]), F.toW([fb.x1 + ex, fb.y1 + ey]), F.toW([fb.x0 - ex, fb.y1 + ey])] });
+      }
+    }
+    if (!compact) {
+      o.pts.forEach((p, i) => H.push({ kind: 'vtx', i: i, p: p }));
+      for (let i = 0; i < n; i++) {
+        const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) / mpp < 26) continue; // kısa kenarda orta tutamaç köşelere biner
+        if (mode === '3d') { if (closed) H.push({ kind: 'edge', i: i, p: m }); }
+        else H.push({ kind: 'mid', i: i, p: m });
+      }
     }
     // döndürme: nesnenin üstünde (kuzeyde) sabit piksel uzaklıkta
     const c = rotCenter(o), bb = G.bbox(o.pts);
     H.push({ kind: 'rot', p: [c[0], bb.y1 + 26 * mpp], c: c });
-    if (o.t === 'bld' && mode !== '3d') { const q = G.centroid(o.pts); H.push({ kind: 'fDn', p: [q[0] - 22 * mpp, q[1] - 16 * mpp] }, { kind: 'fUp', p: [q[0] + 22 * mpp, q[1] - 16 * mpp] }); }
+    if (o.t === 'bld' && mode !== '3d') { const q = G.centroid(o.pts), dy = compact ? -(hh0 / 2 + 24 * mpp) : -16 * mpp; H.push({ kind: 'fDn', p: [q[0] - 22 * mpp, q[1] + dy] }, { kind: 'fUp', p: [q[0] + 22 * mpp, q[1] + dy] }); }
     if (o.t === 'road' && o.pts.length >= 2) {
       const a = o.pts[0], b = o.pts[1], nn = G.outNormal(a, b), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], w = (o.width || 7) / 2;
       H.push({ kind: 'w', p: [m[0] - nn[0] * w, m[1] - nn[1] * w], sgn: -1 }, { kind: 'w', p: [m[0] + nn[0] * w, m[1] + nn[1] * w], sgn: 1 });
@@ -691,6 +764,16 @@
       const f = Math.round((p[2] - (o0.gh || 4.5)) / (o0.fh || 3.1)) + 1;
       if (o.t === 'bld') o.floors = Math.max(1, Math.min(80, f));
       else if (o.t === 'tree' || o.t === 'treeline') o.h = Math.max(2, Math.min(40, Math.round(p[2] * 2) / 2));
+    } else if (h.kind === 'sc') {
+      // ölçekleme: karşı köşe / kenar sabit; Shift ya da daire / kare biçimde oran korunur
+      const F = G.frame(o0.pts, h.ang), pl = F.toL(p), a = h.a, c = h.c;
+      let sx = h.mx ? (pl[0] - a[0]) / ((c[0] - a[0]) || 1e-9) : 1, sy = h.my ? (pl[1] - a[1]) / ((c[1] - a[1]) || 1e-9) : 1;
+      const keep = (e && e.shiftKey) || ['silindir', 'kare', 'altigen'].indexOf(o0.shape) >= 0;
+      if (keep && h.mx && h.my) { const s = (sx + sy) / 2; sx = s; sy = s; } else if (keep) { if (h.mx) sy = sx; else sx = sy; }
+      sx = Math.max(0.02, sx); sy = Math.max(0.02, sy);
+      const tr = (pts) => pts.map((q) => { const l = F.toL(q); return F.toW([a[0] + (l[0] - a[0]) * sx, a[1] + (l[1] - a[1]) * sy]); });
+      o.pts = tr(o0.pts); if (o0.holes) o.holes = o0.holes.map(tr);
+      if (o.t === 'ref') { o.w = o0.w * sx; o.h = o0.h * sy; }
     } else if (h.kind === 'move') { const dx = p[0] - p0[0], dy = p[1] - p0[1]; o.pts = G.move(o0.pts, dx, dy); if (o0.holes) o.holes = o0.holes.map((hh) => G.move(hh, dx, dy)); }
     if (o.pts && isPoly(o)) o.pts = G.round(o.pts);
     return o;
@@ -699,20 +782,33 @@
   function handleHint(o, h) {
     if (h.kind === 'rot') { const c = rotCenter(o); return { p: c, t: o.t === 'ref' ? nf(o.rot || 0, 1) + '°' : 'döndür' }; }
     if (h.kind === 'w') return { p: o.pts[0], t: 'genişlik ' + nf(o.width, 1) + ' m' };
+    if (h.kind === 'sc') { const F = G.frame(o.pts, h.ang), b = F.bb; return { p: G.centroid(o.pts.length > 2 ? o.pts : o.pts.concat([o.pts[0]])), t: nf(b.x1 - b.x0, 1) + ' × ' + nf(b.y1 - b.y0, 1) + ' m' + (isPoly(o) ? ' · ' + nf(G.area(o.pts)) + ' m²' : '') }; }
     if (h.kind === 'sp') return { p: o.pts[0], t: 'aralık ' + nf(o.spacing, 1) + ' m · ' + D.treeLine(o.pts, o.spacing).length + ' ağaç' };
     if (h.kind === 'height') return { p: o.pts[0], t: o.t === 'bld' ? o.floors + ' kat · ' + nf(D.heightOf(o), 1) + ' m' : nf(o.h, 1) + ' m' };
     if (isPoly(o)) return { p: G.centroid(o.pts), t: nf(G.area(o.pts)) + ' m²' };
     return { p: o.pts[0], t: nf(G.len(o.pts), 1) + ' m' };
   }
+  /* ölçüyle boyutlandırma: nesnenin kendi yönündeki uzunluk (L), derinlik (D) ve açı */
+  ctl.kentDims = function (id, q) {
+    const o = objs().find((x) => x.id === id); if (!o || o.lock || !o.pts || o.pts.length < 2) return;
+    const F = G.frame(o.pts), b = F.bb, L = b.x1 - b.x0, Dp = b.y1 - b.y0, cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    let sx = q.L != null && L > 1e-6 ? q.L / L : 1, sy = q.D != null && Dp > 1e-6 ? q.D / Dp : 1;
+    if (q.keep) { if (q.L != null) sy = sx; else if (q.D != null) sx = sy; }
+    let pts = o.pts.map((p) => { const l = F.toL(p); return F.toW([cx + (l[0] - cx) * sx, cy + (l[1] - cy) * sy]); });
+    let holes = o.holes ? o.holes.map((hh) => hh.map((p) => { const l = F.toL(p); return F.toW([cx + (l[0] - cx) * sx, cy + (l[1] - cy) * sy]); })) : undefined;
+    if (q.ang != null) { const c = rotCenter(Object.assign({}, o, { pts: pts })), da = (q.ang * Math.PI / 180) - F.ang; pts = rotPts(pts, c, da); if (holes) holes = holes.map((hh) => rotPts(hh, c, da)); }
+    kd({ op: 'upd', ids: [id], patch: { pts: G.round(pts), holes: holes } });
+  };
+  kent.dsnDims = function (o) { const F = G.frame(o.pts), b = F.bb; return { L: b.x1 - b.x0, D: b.y1 - b.y0, ang: ((F.ang * 180 / Math.PI) % 180 + 180) % 180 }; };
   kent.dsnHandles = { handlesOf: handlesOf, applyHandle: applyHandle, rotCenter: rotCenter, isPoly: isPoly, hint: handleHint };
   function hitHandle(p, o) {
-    const tol = 9 / rt.dz.k;
+    const tol = (rt.ed.touchPt || rt.ed.lastTouch ? 20 : 12) / rt.dz.k;
     if (!o) return null;
     let best = null;
     handlesOf(o, 1 / rt.dz.k, '2d').forEach((h) => { const d = Math.hypot(h.p[0] - p[0], h.p[1] - p[1]); if (d <= tol && (!best || d < best.d)) best = Object.assign({ d: d }, h); });
     if (best) return best;
     // kenar çizgisinin kendisi: paralel öteleme
-    if (!o.lock && isPoly(o)) for (let i = 0; i < o.pts.length; i++) { const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length]; if (G.segNear(p, a, b).d <= 5 / rt.dz.k) return { kind: 'edge', i: i, p: p }; }
+    if (!o.lock && isPoly(o) && G.bbox(o.pts).x1 - G.bbox(o.pts).x0 > 44 / rt.dz.k) for (let i = 0; i < o.pts.length; i++) { const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length]; if (G.segNear(p, a, b).d <= 7 / rt.dz.k) return { kind: 'edge', i: i, p: p }; }
     return null;
   }
   // bağlam binası vurma (tasarım metresinde)
@@ -727,7 +823,8 @@
   /* ---------------- yapışma ---------------- */
   function snapCands(excludeId) {
     const out = [];
-    objs().forEach((o) => { if (o.id !== excludeId && !o.hide && o.pts && o.t !== 'ref') out.push({ pts: o.pts, closed: o.t !== 'road' && o.t !== 'treeline' && o.t !== 'tree' }); });
+    const ex = Array.isArray(excludeId) ? excludeId : [excludeId];
+    objs().forEach((o) => { if (ex.indexOf(o.id) < 0 && !o.hide && o.pts && o.t !== 'ref') out.push({ pts: o.pts, closed: o.t !== 'road' && o.t !== 'treeline' && o.t !== 'tree' }); });
     if (rt.data) {
       const R = vpRect(), a = toD(0, 0, R), b = toD(R.width, R.height, R), o = off();
       const x0 = Math.min(a[0], b[0]) + o[0], x1 = Math.max(a[0], b[0]) + o[0], y0 = Math.min(a[1], b[1]) + o[1], y1 = Math.max(a[1], b[1]) + o[1];
@@ -783,6 +880,7 @@
     if (!rt.dsnEl) return;
     if (e.pointerType === 'touch') { const r0 = vpRect(); touches.set(e.pointerId, [e.clientX - r0.left, e.clientY - r0.top]); if (touches.size === 2) { pinchStart(); return; } if (touches.size > 2) return; }
     const { s, R } = ev(e), p = toD(s[0], s[1], R), k = K();
+    rt.ed.lastTouch = e.pointerType === 'touch';
     rt.dsnEl.focus({ preventScroll: true });
     try { rt.dsnEl.setPointerCapture(e.pointerId); } catch (err) { /* yok */ }
     // kaydır: orta tuş, sağ tuş, boşluk + sürükle ya da kaydır aracı
@@ -795,7 +893,7 @@
       const dr = rt.ed.draft;
       const prev = dr && dr.pts.length ? dr.pts[dr.pts.length - 1] : null;
       const q = snapPt(p, e, prev);
-      if (!dr) { if (T.measure) rt.ed.measure = null; rt.ed.draft = { t: k.dtool, pts: [q], s0: s, rect: T.kind === 'poly' }; rt.ed.drag = { kind: 'draw', s0: s }; rt.ed.touchPt = e.pointerType === 'touch'; schedule(); return; }
+      if (!dr) { if (T.measure) rt.ed.measure = null; rt.ed.draft = { t: k.dtool, pts: [q], s0: s, rect: T.kind === 'poly', shape: k.dtool === 'bld' && k.bshape && k.bshape !== 'serbest' ? k.bshape : null }; rt.ed.drag = { kind: 'draw', s0: s }; rt.ed.touchPt = e.pointerType === 'touch'; schedule(); return; }
       rt.ed.touchPt = e.pointerType === 'touch';
       // ilk köşeye tıklama kapatır (ölçümde alan ölçülür)
       if ((T.kind === 'poly' || T.measure) && dr.pts.length >= 3) { const f = toS(dr.pts[0], R); if (Math.hypot(f[0] - s[0], f[1] - s[1]) <= 10) { if (T.measure) dr.closed = true; finish(); return; } }
@@ -844,6 +942,16 @@
     if (T) {
       const dr = rt.ed.draft;
       // dikdörtgen: ilk basışta sürükleme
+      if (dg && dg.kind === 'draw' && dr && dr.shape && Math.hypot(s[0] - dg.s0[0], s[1] - dg.s0[1]) > 6) {
+        // hazır biçim: sürüklenen kutuya sığdırılır; Shift en-boy oranını korur (kare, daire)
+        const a = dr.a || dr.pts[0], b = snapPt(p, null);
+        let w = Math.abs(b[0] - a[0]), hh = Math.abs(b[1] - a[1]);
+        if (e.shiftKey) { const m = Math.max(w, hh); w = m; hh = m; }
+        const c = [a[0] + Math.sign(b[0] - a[0] || 1) * w / 2, a[1] + Math.sign(b[1] - a[1] || 1) * hh / 2], sh = D.shapeAt(dr.shape, c, Math.max(3, w), Math.max(3, hh), 0);
+        rt.ed.cursor = null;
+        rt.ed.draft = { t: dr.t, pts: sh.pts, holes: sh.holes, a: a, shape: dr.shape, rect: true, dragging: true, closed: true };
+        schedule(); return;
+      }
       if (dg && dg.kind === 'draw' && dr && dr.rect && Math.hypot(s[0] - dg.s0[0], s[1] - dg.s0[1]) > 6 && T.kind === 'poly') {
         const a = dr.pts[0], b = snapPt(p, null);
         rt.ed.rectPts = [[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]];
@@ -861,10 +969,15 @@
     if (!dg.moved && Math.hypot(s[0] - dg.s0[0], s[1] - dg.s0[1]) < 3) return;
     dg.moved = true;
     if (dg.kind === 'move') {
-      // ilk seçili nesnenin ilk köşesine yapış
+      // mıknatıs: taşınan nesnelerin tüm köşe ve kenarları diğer nesnelere yapışır (J basılıyken üç kat güçlü; Alt kapatır)
       let dx = p[0] - dg.p0[0], dy = p[1] - dg.p0[1];
-      const a0 = dg.o0[0].pts[0], sp = snapPt([a0[0] + dx, a0[1] + dy], e.shiftKey ? null : e, null, dg.ids[0]);
-      if (rt.ed.snap) { dx = sp[0] - a0[0]; dy = sp[1] - a0[1]; }
+      rt.ed.snap = null;
+      if (K().snap && !e.altKey && !e.shiftKey) {
+        const mv = dg.o0.filter((o) => o.pts && o.t !== 'ref').map((o) => ({ pts: G.move(o.pts, dx, dy), closed: isPoly(o) }));
+        const cands = snapCands(dg.ids);
+        const mg = mv.length && mv.reduce((n, m) => n + m.pts.length, 0) <= 400 ? D.magnet(mv, cands, K().snapPx / rt.dz.k * (rt.ed.weld ? 3 : 1)) : null;
+        if (mg) { dx += mg.dx; dy += mg.dy; rt.ed.snap = { q: mg.q, kind: mg.kind === 'v' ? 'v' : 'e' }; }
+      }
       rt.ed.live = {};
       dg.o0.forEach((o) => { const n = Object.assign({}, o, { pts: G.move(o.pts, dx, dy) }); if (o.holes) n.holes = o.holes.map((hh) => G.move(hh, dx, dy)); rt.ed.live[o.id] = n; });
     } else if (dg.kind === 'h') {
@@ -885,6 +998,13 @@
     if (dg.kind === 'pan') { schedule(); saveView(); return; }
     if (dg.kind === 'draw') {
       const dr = rt.ed.draft;
+      if (dr && dr.shape) { // hazır biçim: sürüklenmişse kutuya, tıklanmışsa varsayılan ölçüde
+        rt.ed.draft = null; rt.ed.rectPts = null;
+        const sh = dr.dragging ? { pts: dr.pts, holes: dr.holes } : D.shapeAt(dr.shape, dr.pts[0], 0, 0, 0);
+        if (sh && G.area(sh.pts) > 4) { const o = make('bld', sh.pts); if (sh.holes) o.holes = sh.holes; o.shape = dr.shape; add(o); }
+        schedule();
+        return;
+      }
       if (dr && dr.rect && dr.dragging) { // sürüklenen dikdörtgen
         const pts = rt.ed.rectPts;
         rt.ed.draft = null; rt.ed.rectPts = null;
@@ -913,6 +1033,7 @@
     const ids = Object.keys(live);
     rt.ed.hint = null; if (rt.dsnEl) delete rt.dsnEl.dataset.h;
     kd({ op: 'upd', ids: ids, patch: (x) => { const L = live[x.id], q = { pts: L.pts, holes: L.holes }; ['w', 'h', 'rot', 'width', 'spacing', 'floors'].forEach((k2) => { if (L[k2] !== undefined && L[k2] !== x[k2]) q[k2] = L[k2]; }); return q; } });
+    if (rt.ed.weld && dg.kind === 'move') ctl.kentWeld(ids);
     if (dg.kind === 'h' && live[dg.id] && live[dg.id].t === 'zone' && objs().some((x) => x.zone === dg.id) && dg.h.kind !== 'move') ctl.kentGen(dg.id, true);
     // taşınan / değişen üretim zonunun binaları: zon taşındıysa binalar da taşınır
     if (dg.kind === 'move') {
@@ -1008,6 +1129,8 @@
     if (s0.ui.module !== 'kent' || (K().view !== 'tasarim' && K().view !== 'model') || typing(e)) return;
     const k = K(), mod = e.ctrlKey || e.metaKey, key = e.key;
     if (key === ' ' && K().view === 'tasarim') { rt.ed.space = true; e.preventDefault(); return; }
+    // J: sürüklerken güçlü mıknatıs; değilken seçili nesnelerin yakın köşelerini komşularına kaynak et
+    if (key.toLowerCase() === 'j' && !mod) { if (rt.ed.drag) { rt.ed.weld = true; return; } if (!e.repeat && k.sel.length) { ctl.kentWeld(); return; } }
     if (rt.ed.draft) {
       if (key === 'Enter') { e.preventDefault(); finish(); if (ctl.kent3dDraft) ctl.kent3dDraft(); return; }
       if (key === 'Escape') { e.preventDefault(); rt.ed.draft = null; schedule(); if (ctl.kent3dDraft) ctl.kent3dDraft(); return; }
@@ -1035,7 +1158,39 @@
     const t = Object.keys(TOOLS).find((x) => TOOLS[x].key.toLowerCase() === lk);
     if (t) ctl.kentTool(t);
   });
-  document.addEventListener('keyup', function (e) { if (e.key === ' ') rt.ed.space = false; });
+  document.addEventListener('keyup', function (e) { if (e.key === ' ') rt.ed.space = false; if (e.key.toLowerCase() === 'j') rt.ed.weld = false; });
+  /* köşe kaynağı: seçili nesnelerin her köşesi, tolerans içindeki en yakın komşu köşeye (yoksa komşu kenara) taşınır.
+     Böylece iki birim arasında boşluk ya da bindirme kalmadan kenarlar teğet olur. Tek geri alma adımı. */
+  ctl.kentWeld = function (ids0, tolM) {
+    const ids = (ids0 || K().sel).filter((x) => x.indexOf('ctx:') !== 0);
+    const mine = objs().filter((o) => ids.indexOf(o.id) >= 0 && !o.lock && o.pts && o.t !== 'ref' && o.t !== 'tree');
+    if (!mine.length) return 0;
+    const tol = tolM || Math.max(1.5, 16 / rt.dz.k);
+    const others = snapCands(mine.map((o) => o.id));
+    let moved = 0;
+    const patches = {};
+    mine.forEach((o) => {
+      const pts = o.pts.map((v) => {
+        let best = null;
+        others.forEach((c) => {
+          c.pts.forEach((u) => { const d = Math.hypot(u[0] - v[0], u[1] - v[1]); if (d <= tol && (!best || best.e || d < best.d)) best = { d: d, q: u, e: false }; });
+          const n = c.closed ? c.pts.length : c.pts.length - 1;
+          for (let i = 0; i < n; i++) { const sN = G.segNear(v, c.pts[i], c.pts[(i + 1) % c.pts.length]); if (sN.d <= tol * 0.8 && (!best || (best.e && sN.d < best.d))) best = { d: sN.d, q: sN.q, e: true }; }
+        });
+        if (best && best.d > 1e-6) { moved++; return [Math.round(best.q[0] * 1000) / 1000, Math.round(best.q[1] * 1000) / 1000]; }
+        return v;
+      });
+      // art arda çakışan köşeler tekleşir; biçim bozulursa (kendini kesen, çok küçük) o nesne değişmez
+      const cl = pts.filter((q, i) => { const r = pts[(i + pts.length - 1) % pts.length]; return i === 0 && !isPoly(o) ? true : Math.hypot(q[0] - r[0], q[1] - r[1]) > 0.01; });
+      if (isPoly(o) && (cl.length < 3 || G.selfX(cl) || G.area(cl) < 1)) return;
+      patches[o.id] = cl;
+    });
+    const pid = Object.keys(patches);
+    if (pid.length && moved) kd({ op: 'upd', ids: pid, patch: (x) => ({ pts: patches[x.id] }) });
+    ctl.toast(moved ? moved + ' köşe komşu nesnelere birleştirildi.' : 'Yakında birleştirilecek köşe yok (tolerans ' + nf(tol, 1) + ' m).', moved ? 'success' : undefined);
+    schedule();
+    return moved;
+  };
 
   /* ---------------- seçim işlemleri ---------------- */
   ctl.kentDel = function () {
@@ -1126,9 +1281,47 @@
   };
 
   /* ---------------- referans görsel ---------------- */
+  // referans görseli yerleştir: widthM verilirse gerçek boyut (ölçekli pafta), yoksa ekranın %60'ı (en çok 400 m)
+  function placeRef(name, src, pw, ph, widthM) {
+    const id = KD.uid('img');
+    KD.putImg(id, { name: name, w: pw, h: ph, src: src });
+    ensureOrigin();
+    const R = vpRect(), c = toD(R.width / 2, R.height / 2, R), w = widthM || Math.min(400, (R.width * 0.6) / rt.dz.k);
+    const o = { id: KD.uid('ref'), t: 'ref', name: name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Referans', img: id, pts: [c], w: Math.round(w * 10) / 10, h: Math.round(w * ph / pw * 10) / 10, rot: 0, op: 0.6 };
+    add(o);
+    if (widthM) fit('sel');
+  }
+  /* PDF: sayfa seçilir (çok sayfalıysa), görsele çevrilir; ölçek verilirse (ör. 1000 → 1/1000) gerçek boyutta yerleşir */
+  function pdfUpload(file) {
+    if (file.size > 40 * 1024 * 1024) { ctl.toast('PDF 40 MB\'tan büyük olamaz.', 'error'); return; }
+    setK({ busy: { title: 'PDF', msg: 'Sayfa hazırlanıyor…', frac: 0.3 } });
+    let M = null, buf = null;
+    file.arrayBuffer().then(function (b) { buf = b; return ctl.kentEngine(); }).then(function (m) { return m.loadPdf(); }).then(function (pm) { M = pm; return M.info(buf); }).then(function (inf) {
+      let page = 1;
+      if (inf.count > 1) {
+        setK({ busy: null });
+        const a = window.prompt('PDF ' + inf.count + ' sayfa. Hangi sayfa referans olsun? (1–' + inf.count + ')', '1');
+        if (a === null) return null;
+        page = Math.max(1, Math.min(inf.count, parseInt(a, 10) || 1));
+        setK({ busy: { title: 'PDF', msg: page + '. sayfa çiziliyor…', frac: 0.6 } });
+      }
+      return M.render(buf, page, 3000);
+    }).then(function (r) {
+      setK({ busy: null });
+      if (!r) return;
+      const a = window.prompt('Paftanın ölçeği 1/… (ör. 1000, 500). Bilinmiyorsa boş bırakın; ekrana sığdırılır, köşe tutamaçlarıyla ölçeklenir.\nSayfa: ' + Math.round(r.mmW) + ' × ' + Math.round(r.mmH) + ' mm', '');
+      const sc = a ? parseFloat(String(a).replace(/^1\s*[/:]\s*/, '').replace(',', '.')) : NaN;
+      placeRef(file.name, r.src, r.w, r.h, isFinite(sc) && sc > 0 && sc <= 100000 ? r.mmW * sc / 1000 : null);
+      ctl.toast(isFinite(sc) && sc > 0 ? 'PDF 1/' + sc + ' ölçekte yerleştirildi (' + nf(r.mmW * sc / 1000, 1) + ' m genişlik). Taşıyıp döndürerek altlığa oturtun.' : 'PDF yerleştirildi. Ölçek tutamaçlarıyla boyutlandırın.', 'success');
+    }).catch(function (err) {
+      setK({ busy: null });
+      ctl.toast('PDF açılamadı' + (err && err.message ? ': ' + err.message.slice(0, 80) : '') + '. Parola korumalı ya da bozuk olabilir.', 'error');
+    });
+  }
   ctl.kentRefUpload = function (file) {
     if (!file) return;
-    if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) { ctl.toast('Desteklenen biçimler: PNG, JPEG, WebP. PDF için sayfayı görsel olarak kaydedip yükleyin.', 'error'); return; }
+    if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) { pdfUpload(file); return; }
+    if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) { ctl.toast('Desteklenen biçimler: PDF, PNG, JPEG, WebP.', 'error'); return; }
     if (file.size > 15 * 1024 * 1024) { ctl.toast('Görsel 15 MB\'tan büyük olamaz.', 'error'); return; }
     const fr = new FileReader();
     fr.onload = function () {
@@ -1138,12 +1331,7 @@
         const max = 3000, sc = Math.min(1, max / Math.max(img.width, img.height));
         let src = fr.result;
         if (sc < 1) { const cv = document.createElement('canvas'); cv.width = Math.round(img.width * sc); cv.height = Math.round(img.height * sc); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height); src = cv.toDataURL('image/jpeg', 0.86); }
-        const id = KD.uid('img');
-        KD.putImg(id, { name: file.name, w: img.width, h: img.height, src: src });
-        ensureOrigin();
-        const R = vpRect(), c = toD(R.width / 2, R.height / 2, R), w = Math.min(400, (R.width * 0.6) / rt.dz.k);
-        const o = { id: KD.uid('ref'), t: 'ref', name: file.name.replace(/\.[^.]+$/, '').slice(0, 40) || 'Referans', img: id, pts: [c], w: Math.round(w), h: Math.round(w * img.height / img.width), rot: 0, op: 0.6 };
-        add(o);
+        placeRef(file.name, src, img.width, img.height, null);
       };
       img.src = fr.result;
     };
@@ -1173,6 +1361,23 @@
     return out;
   }
   kent.dsnPrisms = prisms;
+  /* arazi açıksa (Konum ▸ Arazi: Topoğrafya) simülasyon kotlu çalışır: zemin işlevi ve prizmaların oturma kotu.
+     Yükseklik verisi yoksa null (düz zemin). */
+  function simGround(pr) {
+    if (!K().terrain || !kent.terrainAt) return null;
+    const c0 = kent.terrainAt([0, 0]);
+    if (c0 == null) return null;
+    const gz = (q) => { const e = kent.terrainAt(q); return e == null ? c0 : e; };
+    if (pr) pr.forEach((q) => { let m = Infinity; const st = Math.max(1, Math.floor(q.pts.length / 10)); for (let i = 0; i < q.pts.length; i += st) m = Math.min(m, gz(q.pts[i])); q.e = isFinite(m) ? m : c0; });
+    return gz;
+  }
+  // inceleme alanının yükseklik karoları (arazi açıkken)
+  function terEnsureBox(b) {
+    const T = terEng(), o = geoOrigin();
+    if (!K().terrain || !T || !o) return Promise.resolve();
+    const kx0 = kent.kx(o.lat), g = 450;
+    return T.ensure(o.lon + (b.x0 - g) / kx0, o.lat + (b.y0 - g) / kent.KY, o.lon + (b.x1 + g) / kx0, o.lat + (b.y1 + g) / kent.KY, 14).catch(() => null);
+  }
   function simDate() { const s = K().sim; return { y: new Date().getFullYear(), m: s.m, d: s.d }; }
   function simTz() { const s = K().sim, o = P().origin || (rt.data && rt.data.meta) || K(); return s.tz != null ? s.tz : SUN.guessTz(o.lon); }
   kent.dsnTz = simTz;
@@ -1184,9 +1389,9 @@
     if (k.sim.kind !== 'shadow') { rt.shadow2d = null; return; }
     const s = kent.dsnSunNow();
     if (s.alt <= 0.5) { rt.shadow2d = []; schedule(); return; }
-    const pr = prisms(true), out = [];
+    const pr = prisms(true), out = [], gz = simGround(pr);
     // görünür alan çevresindeki prizmalar
-    pr.forEach((q) => SUN.shadowPieces(q, s).forEach((pc) => { if (G.area(pc) > 0.01) out.push(G.ccw(pc)); }));
+    pr.forEach((q) => SUN.shadowPieces(q, s, gz).forEach((pc) => { if (G.area(pc) > 0.01) out.push(G.ccw(pc)); }));
     rt.shadow2d = out;
     schedule();
     if (rt.v3 && rt.v3.setSun) { rt.v3.setSun(s.alt, s.az); }
@@ -1198,11 +1403,12 @@
     const vis = objs().filter((o) => !o.hide);
     const site = vis.find((o) => o.t === 'site'), blds = vis.filter((o) => o.t === 'bld' && o.lvl !== 'context');
     if (kind === 'vsc' && !blds.length) { ctl.toast('VSC için önce bina çizin ya da üretin.', 'error'); return; }
-    setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: 'Hesaplanıyor…', frac: 0.4 } });
-    setTimeout(function () {
+    setK({ busy: { title: kind === 'vsc' ? 'Gökyüzü bileşeni' : 'Güneşlenme süresi', msg: K().terrain ? 'Arazi kotları alınıyor…' : 'Hesaplanıyor…', frac: 0.4 } });
+    const pts0 = vis.filter((x) => x.pts && x.t !== 'ref').flatMap((x) => x.pts);
+    (pts0.length ? terEnsureBox(G.bbox(pts0)) : Promise.resolve()).then(function () { return new Promise(function (r) { setTimeout(r, 40); }); }).then(function () {
       try {
         const o = originLL(), tz = simTz(), date = simDate();
-        const pr = prisms(true);
+        const pr = prisms(true), gz = simGround(pr);
         const res = { kind: kind };
         // inceleme alanı: proje sınırı, yoksa tasarım nesnelerinin kutusu (+30 m), yoksa görünen bağlam alanı
         let area = site ? site.pts : null;
@@ -1225,7 +1431,7 @@
             if (G.inside(pt, area) && !pr.some((q) => q.z0 <= 0 && G.inside(pt, q.pts))) mask[j * grid.nx + i] = 1;
           }
           grid.mask = mask;
-          const hrs = SUN.sunHoursGrid(grid, pr, T, k.sim.step);
+          const hrs = SUN.sunHoursGrid(grid, pr, T, k.sim.step, gz);
           const total = T.filter((t) => t.alt > 0.5).length * k.sim.step;
           let sum = 0, n = 0, two = 0;
           for (let i = 0; i < hrs.length; i++) if (mask[i]) { sum += hrs[i]; n++; if (hrs[i] >= 2) two++; }
@@ -1233,7 +1439,7 @@
           res.img = heatImg(grid, hrs, mask, total);
           // cephe güneş saati
           const fac = [];
-          blIn.slice(0, 120).forEach((q) => SUN.facadeSamples(q.b, { spacing: 4, maxFloors: 6 }).forEach((s) => { if (fac.length < 6000) { const hz = SUN.horizon([s.x, s.y], s.z, pr, 72, 400, q); fac.push({ x: s.x, y: s.y, z: s.z, v: SUN.facadeSunHours(hz, [s.nx, s.ny], T, k.sim.step), b: q.id }); } }));
+          blIn.slice(0, 120).forEach((q) => SUN.facadeSamples(q.b, { spacing: 4, maxFloors: 6 }).forEach((s) => { if (fac.length < 6000) { const hz = SUN.horizon([s.x, s.y], s.z + (gz ? q.e : 0), pr, 72, 400, q, gz); fac.push({ x: s.x, y: s.y, z: s.z, v: SUN.facadeSunHours(hz, [s.nx, s.ny], T, k.sim.step), b: q.id }); } }));
           res.fac = fac;
           res.facAvg = fac.length ? fac.reduce((s2, f) => s2 + f.v, 0) / fac.length : 0;
           res.hours = total;
@@ -1241,7 +1447,7 @@
           const fac = [], per = {};
           blds.slice(0, 150).forEach((b) => {
             const q = pr.find((x) => x.id === b.id);
-            SUN.facadeSamples(b, { spacing: 4, maxFloors: 5 }).forEach((s) => { if (fac.length < 7000) { const hz = SUN.horizon([s.x, s.y], s.z, pr, 72, 300, q); const v = SUN.vsc(hz, [s.nx, s.ny]); fac.push({ x: s.x, y: s.y, z: s.z, v: v, b: b.id, f: s.f }); (per[b.id] = per[b.id] || []).push(v); } });
+            SUN.facadeSamples(b, { spacing: 4, maxFloors: 5 }).forEach((s) => { if (fac.length < 7000) { const hz = SUN.horizon([s.x, s.y], s.z + (gz && q ? q.e : 0), pr, 72, 300, q, gz); const v = SUN.vsc(hz, [s.nx, s.ny]); fac.push({ x: s.x, y: s.y, z: s.z, v: v, b: b.id, f: s.f }); (per[b.id] = per[b.id] || []).push(v); } });
           });
           res.fac = fac; res.bld = {};
           Object.keys(per).forEach((id) => { const a = per[id]; res.bld[id] = a.reduce((s2, x) => s2 + x, 0) / a.length; });
@@ -1249,6 +1455,7 @@
           res.min = fac.length ? Math.min.apply(null, fac.map((f) => f.v)) : 0;
           res.share27 = fac.length ? fac.filter((f) => f.v >= 27).length / fac.length : 0;
         }
+        res.terrain = !!gz;
         rt.simRes = res;
         setK({ busy: null, sim: Object.assign({}, K().sim, { run: K().sim.run + 1 }) });
         rt.dsn3dKey = null; if (rt.v3 && rt.v3.ready && rt.v3.ready()) kent.dsn3d(rt.v3);
@@ -1257,7 +1464,7 @@
         setK({ busy: null });
         ctl.toast((err && err.message) || 'Simülasyon başarısız.', 'error');
       }
-    }, 40);
+    });
   };
   ctl.kentSimClear = function () { rt.simRes = null; rt.shadow2d = null; rt.dsn3dKey = null; if (rt.v3 && rt.v3.setSim) rt.v3.setSim(null); setK({ sim: Object.assign({}, K().sim, { run: K().sim.run + 1 }) }); schedule(); };
   ctl.kentSim = function (patch) {
@@ -1292,7 +1499,7 @@
     if (!vis.length) return null;
     const of = rt.data ? off() : [0, 0], mv = (pts) => pts.map((q) => [q[0] + of[0], q[1] + of[1]]);
     const sk = kent.dsnSkip(), items = [], feats = [];
-    const fn = (id) => (D.FUNCS.find((f) => f.id === id) || {}).label || id;
+    const fn = kent.funcLabel;
     vis.forEach((o) => {
       const P2 = mv(o.pts);
       if (o.t === 'bld') {
@@ -1300,7 +1507,7 @@
         items.push({ layer: lay, pts: P2, closed: true, thickness: H });
         (o.holes || []).forEach((hh) => items.push({ layer: lay, pts: mv(hh), closed: true, thickness: H }));
         if (o.lvl !== 'context') for (let f = 1; f < o.floors; f++) items.push({ layer: 'T_KAT_CIZGILERI', pts: P2, closed: true, elev: (o.gh || 4.5) + (f - 1) * (o.fh || 3.1) });
-        feats.push({ kind: 'poly', rings: [P2].concat((o.holes || []).map(mv)), props: { katman: 'tasarim_bina', ad: o.name, kat: o.floors, yukseklik_m: +H.toFixed(2), taban_alani_m2: Math.round(G.footArea(o)), brut_alan_m2: Math.round(G.footArea(o) * o.floors), islev: fn(o.func), duzey: o.lvl, tipoloji: o.typ || null, senaryo: scen().name } });
+        feats.push({ kind: 'poly', rings: [P2].concat((o.holes || []).map(mv)), props: { katman: 'tasarim_bina', ad: o.name, renk: bldColor(o, 'func'), kat: o.floors, yukseklik_m: +H.toFixed(2), taban_alani_m2: Math.round(G.footArea(o)), brut_alan_m2: Math.round(G.footArea(o) * o.floors), islev: fn(o.func), duzey: o.lvl, tipoloji: o.typ || null, senaryo: scen().name } });
       } else if (o.t === 'road') {
         items.push({ layer: 'T_YOLLAR', pts: P2, closed: false, width: o.width || 7 });
         feats.push({ kind: 'line', pts: P2, props: { katman: 'tasarim_yol', ad: o.name, genislik_m: o.width || 7, gurultu_dba_10m: o.noise && o.noise.on ? Math.round(D.noiseAt(o.noise, 10)) : null, senaryo: scen().name } });
@@ -1369,7 +1576,7 @@
     const rowsB = [[{ v: 'Bina', s: H }, { v: 'İşlev', s: H }, { v: 'Düzey', s: H }, { v: 'Tipoloji', s: H }, { v: 'Kat', s: H }, { v: 'Yükseklik (m)', s: H }, { v: 'Taban (m²)', s: H }, { v: 'Brüt (m²)', s: H }, { v: 'Daire', s: H }, { v: 'Çekirdek', s: H }]];
     cur.objs.filter((o) => o.t === 'bld' && !o.hide).forEach((o, i) => {
       const fa = Math.round(G.footArea(o)), det = o.lvl === 'detailed' ? D.unitsOf(o, Object.assign(D.typePlanDefaults(), o.tp || {}), kp.targets.mix, D.UNIT_TYPES) : null;
-      rowsB.push([o.name || 'Bina ' + (i + 1), (D.FUNCS.find((f) => f.id === o.func) || {}).label || o.func, { volume: 'Nötr', basic: 'Katlı', detailed: 'Tip plan', context: 'Bağlam' }[o.lvl] || o.lvl, (D.TYPOLOGIES.find((t) => t.id === o.typ) || {}).label || '', o.floors, Math.round(D.heightOf(o) * 10) / 10, fa, { f: 'G' + (rowsB.length + 1) + '*E' + (rowsB.length + 1), v: fa * o.floors }, det ? det.units : '', det ? det.cores : '']);
+      rowsB.push([o.name || 'Bina ' + (i + 1), kent.funcLabel(o.func), { volume: 'Nötr', basic: 'Katlı', detailed: 'Tip plan', context: 'Bağlam' }[o.lvl] || o.lvl, (D.TYPOLOGIES.find((t) => t.id === o.typ) || {}).label || '', o.floors, Math.round(D.heightOf(o) * 10) / 10, fa, { f: 'G' + (rowsB.length + 1) + '*E' + (rowsB.length + 1), v: fa * o.floors }, det ? det.units : '', det ? det.cores : '']);
     });
     const n = rowsB.length;
     if (n > 1) rowsB.push([{ v: 'Toplam', s: { b: true } }, '', '', '', '', '', { f: 'SUM(G2:G' + n + ')', s: { b: true } }, { f: 'SUM(H2:H' + n + ')', s: { b: true } }, { f: 'SUM(I2:I' + n + ')', s: { b: true } }, '']);
@@ -1491,7 +1698,7 @@
         objs: list.map((o) => Object.assign({}, o, { pts: mv(o.pts), holes: o.holes ? o.holes.map(mv) : undefined })),
         colorOf: (o) => (sim && sim.kind === 'vsc' && sim.bld && sim.bld[o.id] != null ? vscCol(sim.bld[o.id]) : bldColor(o, k.colorBy)),
         heightOf: D.heightOf,
-        parkSpots: (o) => { const p = Object.assign(D.parkDefaults(), o.park || {}); return p.kind === 'acik' ? D.parkLayout(o.pts, p).spots : []; },
+        parkSpots: (o) => { const L = parkL(o); return L ? L.spots : []; },
         treePts: (o) => D.treeLine(o.pts, o.spacing),
       });
       v.setSim(rt.simRes && rt.simRes.kind === k.sim.kind ? rt.simRes : null, of, (x) => (rt.simRes.kind === 'vsc' ? vscCol(x) : hoursCol(x, rt.simRes.max)));

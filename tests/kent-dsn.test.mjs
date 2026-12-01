@@ -88,3 +88,38 @@ test('güneş: konum, gölge ve VSC', () => {
   const at = (x, y) => h[Math.floor((y - g.y0) / 2) * g.nx + Math.floor((x - g.x0) / 2)];
   assert.ok(at(10, 25) < at(10, -5), 'binanın kuzeyi güneyinden az güneş alır');
 });
+
+test('hazır bina biçimleri: geçerli, kendini kesmeyen, kutuya sığan', () => {
+  for (const s of D.SHAPES.filter((x) => x.fn)) {
+    const r = D.shapeAt(s.id, [100, 50], 30, 20, 0.4);
+    assert.ok(r.pts.length >= 3 && G.area(r.pts) > 50, s.id + ' alanı');
+    assert.equal(G.selfX(r.pts), false, s.id + ' kendini kesmemeli');
+    for (const hh of r.holes || []) for (const q of hh) assert.ok(G.inside(q, r.pts), s.id + ' avlusu içte');
+  }
+  const c = D.shapeAt('silindir', [0, 0], 20, 20, 0);
+  assert.ok(near(G.area(c.pts), Math.PI * 100, 8), 'silindir ≈ πr²');
+});
+
+test('mıknatıs: köşe-köşe teması, aynı doğrultudaki kenarda bindirme bırakmaz', () => {
+  const m = D.magnet([{ pts: [[29.4, -119.4], [48, -119.4], [48, -100.6], [29.4, -100.6]], closed: true }], [{ pts: [[0, -120], [30, -120], [30, -100], [0, -100]], closed: true }], 2);
+  assert.equal(m.kind, 'v');
+  assert.ok(near(29.4 + m.dx, 30, 1e-9) && near(-119.4 + m.dy, -120, 1e-9));
+  assert.equal(D.magnet([{ pts: rect(10, 10), closed: true }], [{ pts: [[50, 50], [60, 50], [60, 60]], closed: true }], 2), null);
+});
+
+test('otopark: otomatik düzen elle seçilenlerden az yer vermez, yerler alan içinde', () => {
+  const lot = [[0, 0], [62, 8], [55, 48], [-4, 40]];
+  const auto = D.parkLayout(lot, Object.assign(D.parkDefaults(), { layout: 'oto' }));
+  for (const lay of ['cift', 'tek', 'cevre']) assert.ok(auto.count >= D.parkLayout(lot, Object.assign(D.parkDefaults(), { layout: lay })).count, lay);
+  assert.ok(auto.auto && auto.auto.angle && auto.auto.layout);
+  for (const q of auto.spots) { const c = G.centroid(q); assert.ok(G.inside(c, G.ccw(lot))); }
+});
+
+test('güneş: arazide gölge yokuş aşağı uzar', () => {
+  const pr = { pts: rect(10, 10), z0: 0, z1: 20, e: 100 };
+  const s = { alt: 45, az: 180 }; // güney: gölge kuzeye
+  const tip = (gz) => Math.max(...S.shadowPieces(pr, s, gz).flat().map((q) => q[1]));
+  const flat = tip(() => 100), down = tip((q) => 100 - Math.max(0, q[1] - 10) * 0.3);
+  assert.ok(near(flat, 30, 0.5), 'düzde 20 m');
+  assert.ok(down > flat + 5, 'yokuş aşağı daha uzun: ' + down);
+});

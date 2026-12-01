@@ -191,7 +191,15 @@
     // boşluk / mevcut bina: tık mı sürükleme mi (sürükleme kamerayı döndürür)
     ed = { kind: 'click', p: p, sx: e.clientX, sy: e.clientY, shift: e.shiftKey };
   }
+  let raf3 = 0, pendE = null;
   function move(e) {
+    const v = V(); if (!v || K().view !== 'model') return;
+    if (ed && ed.kind !== 'click') stop(e);
+    pendE = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey, altKey: e.altKey, ctrlKey: e.ctrlKey, preventDefault: function () {}, stopPropagation: function () {}, stopImmediatePropagation: function () {} };
+    if (!raf3) raf3 = requestAnimationFrame(function () { raf3 = 0; const pe = pendE; pendE = null; if (pe) moveNow(pe); });
+  }
+  function flushMove() { if (raf3) { cancelAnimationFrame(raf3); raf3 = 0; const pe = pendE; pendE = null; if (pe) moveNow(pe); } }
+  function moveNow(e) {
     const v = V(); if (!v || K().view !== 'model') return;
     if (rt.ed.draft && !ed) { const g = v.groundAt(e.clientX, e.clientY); if (g) ctl.kent3dDraft(snap3(toD(g), e, v)); return; }
     if (!ed) return;
@@ -226,6 +234,7 @@
     kent.dsnApi.schedule();
   }
   function up(e) {
+    flushMove();
     const v = V(); if (!v || !ed) return;
     const E = ed; ed = null;
     v.setControlsEnabled(true);

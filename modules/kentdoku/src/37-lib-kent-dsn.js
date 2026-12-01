@@ -467,22 +467,89 @@
   }
 
   /* ======================================================================
+     HAZIR BİNA BİÇİMLERİ
+     Her biçim (w, h) kutusuna, merkezi (0, 0) olacak biçimde üretilir: { pts, holes? }.
+     Kol / avlu kalınlığı kutunun kısa kenarına göre ölçeklenir (en az 8, en çok 16 m).
+     ====================================================================== */
+  function ellipse(w, h, n, f) { const out = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, r = f ? f(a) : 1; out.push([Math.cos(a) * w / 2 * r, Math.sin(a) * h / 2 * r]); } return out; }
+  const arm = (w, h) => Math.max(8, Math.min(16, Math.min(w, h) * 0.38));
+  const SHAPES = [
+    { id: 'serbest', label: 'Serbest', w: 0, h: 0 },
+    { id: 'kare', label: 'Kare', w: 22, h: 22, fn: (w, h) => ({ pts: G.rect(-w / 2, -h / 2, w / 2, h / 2) }) },
+    { id: 'dikdortgen', label: 'Dikdörtgen', w: 40, h: 14, fn: (w, h) => ({ pts: G.rect(-w / 2, -h / 2, w / 2, h / 2) }) },
+    { id: 'silindir', label: 'Silindir', w: 22, h: 22, fn: (w, h) => { const d = Math.min(w, h); return { pts: ellipse(d, d, 36) }; } },
+    { id: 'elips', label: 'Elips', w: 36, h: 20, fn: (w, h) => ({ pts: ellipse(w, h, 40) }) },
+    { id: 'L', label: 'L', w: 32, h: 32, fn: (w, h) => { const t = arm(w, h), x0 = -w / 2, y0 = -h / 2, x1 = w / 2, y1 = h / 2; return { pts: [[x0, y0], [x1, y0], [x1, y0 + t], [x0 + t, y0 + t], [x0 + t, y1], [x0, y1]] }; } },
+    { id: 'U', label: 'U', w: 38, h: 30, fn: (w, h) => { const t = arm(w, h), x0 = -w / 2, y0 = -h / 2, x1 = w / 2, y1 = h / 2; return { pts: [[x0, y0], [x1, y0], [x1, y1], [x1 - t, y1], [x1 - t, y0 + t], [x0 + t, y0 + t], [x0 + t, y1], [x0, y1]] }; } },
+    { id: 'T', label: 'T', w: 34, h: 30, fn: (w, h) => { const t = arm(w, h), x0 = -w / 2, y0 = -h / 2, x1 = w / 2, y1 = h / 2; return { pts: [[-t / 2, y0], [t / 2, y0], [t / 2, y1 - t], [x1, y1 - t], [x1, y1], [x0, y1], [x0, y1 - t], [-t / 2, y1 - t]] }; } },
+    { id: 'H', label: 'H', w: 38, h: 32, fn: (w, h) => { const t = Math.min(arm(w, h), w / 3.2), c = Math.min(t, h / 3), x0 = -w / 2, y0 = -h / 2, x1 = w / 2, y1 = h / 2; return { pts: [[x0, y0], [x0 + t, y0], [x0 + t, -c / 2], [x1 - t, -c / 2], [x1 - t, y0], [x1, y0], [x1, y1], [x1 - t, y1], [x1 - t, c / 2], [x0 + t, c / 2], [x0 + t, y1], [x0, y1]] }; } },
+    { id: 'avlu', label: 'Avlulu', w: 40, h: 40, fn: (w, h) => { const t = arm(w, h); return { pts: G.rect(-w / 2, -h / 2, w / 2, h / 2), holes: w - 2 * t > 4 && h - 2 * t > 4 ? [G.rect(-w / 2 + t, -h / 2 + t, w / 2 - t, h / 2 - t)] : undefined }; } },
+    { id: 'ucgen', label: 'Üçgen', w: 30, h: 26, fn: (w, h) => ({ pts: [[-w / 2, -h / 2], [w / 2, -h / 2], [w * 0.12, h / 2]] }) },
+    { id: 'altigen', label: 'Altıgen', w: 26, h: 24, fn: (w, h) => ({ pts: ellipse(w, h, 6) }) },
+    { id: 'yamuk', label: 'Yamuk', w: 36, h: 18, fn: (w, h) => ({ pts: [[-w / 2, -h / 2], [w / 2, -h / 2], [w * 0.28, h / 2], [-w * 0.42, h / 2]] }) },
+    { id: 'kirik', label: 'Kırık', w: 42, h: 24, fn: (w, h) => { const t = Math.min(14, h * 0.55), x0 = -w / 2, y0 = -h / 2, x1 = w / 2, y1 = h / 2; return { pts: [[x0, y0], [x0 + w * 0.45, y0], [x0 + w * 0.55, y1 - t], [x1, y1 - t], [x1, y1], [x0 + w * 0.48, y1], [x0 + w * 0.38, y0 + t], [x0, y0 + t]] }; } },
+    { id: 'amorf', label: 'Amorf', w: 34, h: 26, fn: (w, h) => ({ pts: ellipse(w, h, 40, (a) => 0.84 + 0.13 * Math.sin(2 * a + 0.7) + 0.08 * Math.sin(3 * a + 1.9) + 0.05 * Math.sin(5 * a + 0.3)) }) },
+    { id: 'kavis', label: 'Kavisli', w: 44, h: 24, fn: (w, h) => {
+      // yay biçimli bant: dış ve iç yay, kalınlık arm
+      const t = Math.min(arm(w, h), h * 0.6), n = 16, out = [], inn = [];
+      for (let i = 0; i <= n; i++) { const u = i / n, x = -w / 2 + u * w, b = 1 - Math.pow(2 * u - 1, 2); out.push([x, -h / 2 + t + b * (h - t)]); inn.push([x, -h / 2 + b * (h - t)]); }
+      return { pts: inn.concat(out.reverse()) };
+    } },
+  ];
+  /** biçimi kutuya yerleştir: c merkez, w × h boyut, rot (radyan) */
+  function shapeAt(id, c, w, h, rot) {
+    const S = SHAPES.find((x) => x.id === id);
+    if (!S || !S.fn) return null;
+    const r = S.fn(Math.max(3, w || S.w), Math.max(3, h || S.h)), cs = Math.cos(rot || 0), sn = Math.sin(rot || 0);
+    const tr = (pts) => G.round(G.ccw(pts.map((q) => [c[0] + q[0] * cs - q[1] * sn, c[1] + q[0] * sn + q[1] * cs])));
+    return { pts: tr(r.pts), holes: r.holes ? r.holes.map((hh) => tr(hh).reverse()) : undefined };
+  }
+
+  /* ======================================================================
      OTOPARK
      ====================================================================== */
-  function parkDefaults() { return { kind: 'acik', layout: 'cift', angle: 90, sw: 2.5, sd: 5.0, aisle: 6.0, levels: 1, perSpot: 25 }; }
+  function parkDefaults() { return { kind: 'acik', layout: 'oto', angle: 90, sw: 2.5, sd: 5.0, aisle: 6.0, levels: 1, perSpot: 25 }; }
+  /* otomatik yerleşim: baskın yön ve en uzun kenarların yönleri × sıra düzeni (çift, çevre, tek) × açı (90/60/45)
+     denenir; en çok park yeri veren (eşitlikte 90° ve çift sıra) seçilir. Sonuç biçim ve ölçülere göre önbellekte. */
+  const autoCache = new Map();
+  function parkAuto(poly, p) {
+    const key = JSON.stringify([poly, p.sw, p.sd, p.aisle]);
+    const hit = autoCache.get(key);
+    if (hit) return hit;
+    const dirs = [null], seen = [];
+    const edges = poly.map((a, i) => { const b = poly[(i + 1) % poly.length]; return { L: Math.hypot(b[0] - a[0], b[1] - a[1]), a: Math.atan2(b[1] - a[1], b[0] - a[0]) }; }).sort((x, y) => y.L - x.L).slice(0, 6);
+    edges.forEach((e) => { const a = ((e.a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2); if (!seen.some((x) => Math.abs(x - a) < 0.035)) { seen.push(a); dirs.push(a, a + Math.PI / 2); } });
+    let best = null;
+    for (const rot of dirs) for (const lay of ['cift', 'cevre', 'tek']) for (const ang of [90, 60, 45]) {
+      const A = PARK_ANGLES[ang];
+      const q = Object.assign({}, p, { layout: lay, angle: ang, rot: rot, sd: ang === 90 ? p.sd : A.depth, aisle: ang === 90 ? Math.max(p.aisle, 6) : A.aisle });
+      const r = parkLayout(poly, q);
+      const score = r.count + (ang === 90 ? 0.3 : 0) + (lay === 'cift' ? 0.2 : 0);
+      if (!best || score > best.score) best = { score: score, r: r, lay: lay, ang: ang, rot: rot };
+    }
+    const A2 = PARK_ANGLES[best.ang];
+    const out = Object.assign({}, best.r, { auto: { layout: best.lay, angle: best.ang, rot: best.rot, sd: best.ang === 90 ? p.sd : A2.depth, aisle: best.ang === 90 ? Math.max(p.aisle, 6) : A2.aisle } });
+    autoCache.set(key, out);
+    if (autoCache.size > 200) autoCache.delete(autoCache.keys().next().value);
+    return out;
+  }
   /* açık otopark yerleşimi: çokgenin yönlü çerçevesinde sıralar; tamamı alan içinde kalan park yerleri sayılır.
      Dönen: { spots: [quad…], aisles: [rect…], count } */
   function parkLayout(poly, o) {
     const p = Object.assign(parkDefaults(), o || {});
+    if (p.layout === 'oto') return parkAuto(poly, p);
     const a = PARK_ANGLES[p.angle] ? p.angle : 90;
     const sd = Math.max(p.sd, a === 90 ? 4 : PARK_ANGLES[a].depth * 0.9), aisle = Math.max(p.aisle, PARK_ANGLES[a].aisle);
-    const F = G.frame(poly), loc = G.ccw(F.loc), bb = F.bb;
+    const F = G.frame(poly, p.rot == null ? undefined : p.rot), loc = G.ccw(F.loc), bb = F.bb;
     const rad = a * Math.PI / 180, pitch = p.sw / Math.sin(rad), slant = a === 90 ? 0 : sd / Math.tan(rad);
     const spots = [], aisles = [];
     // y0'dan başlayan, yüzü "dir" yönüne (+1 yukarı, -1 aşağı) bakan bir park yeri sırası
     function row(y0, dir) {
       const yA = dir > 0 ? y0 : y0 - sd, yB = dir > 0 ? y0 + sd : y0;
-      for (let x = bb.x0; x + pitch + slant <= bb.x1 + 1e-6; x += pitch) {
+      // alan içinde kalan en geniş aralık: sıra ona ortalanır (kenarda yarım yer artığı kalmasın)
+      let xs = bb.x0, xe = bb.x1;
+      { const ins = (x) => G.inside([x, (yA + yB) / 2], loc); let a0 = null, best = null; for (let x = bb.x0; x <= bb.x1 + 1e-6; x += 0.5) { if (ins(x)) { if (a0 == null) a0 = x; } else if (a0 != null) { if (!best || x - a0 > best[1] - best[0]) best = [a0, x]; a0 = null; } } if (a0 != null && (!best || bb.x1 - a0 > best[1] - best[0])) best = [a0, bb.x1]; if (best) { const nn = Math.floor((best[1] - best[0] - slant) / pitch + 1e-6); if (nn > 0) { xs = best[0] + (best[1] - best[0] - slant - nn * pitch) / 2; xe = best[1]; } } }
+      for (let x = xs; x + pitch + slant <= xe + 1e-6; x += pitch) {
         // açılı yer: paralelkenar (manevra yolu tarafı yA/yB'den hangisi ise oradan girilir)
         const off = slant;
         const q = dir > 0 ? [[x, yA], [x + pitch, yA], [x + pitch + off, yB], [x + off, yB]] : [[x + off, yA], [x + pitch + off, yA], [x + pitch, yB], [x, yB]];
@@ -671,11 +738,43 @@
     return best;
   }
 
+  /* mıknatıs: taşınan biçimlerin (moving: [{ pts, closed }]) köşeleri diğer köşelere / kenarlara, diğer köşeler de
+     taşınan kenarlara yapışır. Dönen: { dx, dy, kind, q } (q: ekranda işaretlenecek temas noktası) ya da null.
+     Köşe-köşe teması önceliklidir (uzaklık × 1), köşe-kenar teması × 2 ile karşılaştırılır. */
+  function magnet(moving, cands, tol) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, best = null;
+    moving.forEach((m) => m.pts.forEach((q) => { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }));
+    x0 -= tol; y0 -= tol; x1 += tol; y1 += tol;
+    const near = (q) => q[0] >= x0 && q[0] <= x1 && q[1] >= y0 && q[1] <= y1;
+    const consider = (d, w, dx, dy, kind, q) => { if (d <= tol && (!best || d * w < best.s)) best = { s: d * w, dx: dx, dy: dy, kind: kind, q: q }; };
+    for (const c of cands) {
+      const cp = c.pts; if (!cp || !cp.length) continue;
+      let any = false; for (let i = 0; i < cp.length && !any; i++) any = near(cp[i]);
+      if (!any) { // uzun kenar kutuyu kesebilir: kaba sınama
+        const b = G.bbox(cp); if (b.x1 < x0 || b.x0 > x1 || b.y1 < y0 || b.y0 > y1) continue;
+      }
+      const cn = c.closed ? cp.length : cp.length - 1;
+      for (const m of moving) {
+        const mp = m.pts, mn = m.closed ? mp.length : mp.length - 1;
+        for (let i = 0; i < mp.length; i++) {
+          const v = mp[i];
+          for (let j = 0; j < cp.length; j++) { const u = cp[j], d = Math.hypot(u[0] - v[0], u[1] - v[1]); consider(d, 1, u[0] - v[0], u[1] - v[1], 'v', u); }
+          for (let j = 0; j < cn; j++) { const sN = G.segNear(v, cp[j], cp[(j + 1) % cp.length]); consider(sN.d, 2, sN.q[0] - v[0], sN.q[1] - v[1], 'e', sN.q); }
+        }
+        for (let j = 0; j < cp.length; j++) {
+          const u = cp[j]; if (!near(u)) continue;
+          for (let i = 0; i < mn; i++) { const sN = G.segNear(u, mp[i], mp[(i + 1) % mp.length]); consider(sN.d, 2, u[0] - sN.q[0], u[1] - sN.q[1], 'e', u); }
+        }
+      }
+    }
+    return best;
+  }
+
   App.kentDsn = {
     G: G, UNIT_TYPES: UNIT_TYPES, FUNCS: FUNCS, TYPOLOGIES: TYPOLOGIES, TYPE_PLANS: TYPE_PLANS, PARK_ANGLES: PARK_ANGLES, PARK_TYPES: PARK_TYPES,
     genDefaults: genDefaults, targetsDefault: targetsDefault, typePlanDefaults: typePlanDefaults, parkDefaults: parkDefaults, noiseDefaults: noiseDefaults,
     subdivide: subdivide, placeOn: placeOn, generate: generate, unitsOf: unitsOf, planLines: planLines, barDims: barDims,
-    parkLayout: parkLayout, parkCount: parkCount, treeLine: treeLine, noiseAt: noiseAt, noiseDist: noiseDist,
+    parkLayout: parkLayout, parkCount: parkCount, SHAPES: SHAPES, shapeAt: shapeAt, magnet: magnet, treeLine: treeLine, noiseAt: noiseAt, noiseDist: noiseDist,
     heightOf: heightOf, stats: stats, statsIn: statsIn, checkTargets: checkTargets, snap: snap,
   };
 })();

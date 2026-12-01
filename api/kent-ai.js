@@ -32,9 +32,9 @@ Koordinatlar: tasarımın yerel düzlemi, metre. x doğuya, y kuzeye artar; (0,0
 Nesne türleri ve özellikleri (props):
 - site: proje sınırı (tek bir tane olur; yenisi eskisinin yerine geçer)
 - zone: üretim zonu. props.gen: { typs: ["lamel","L","U","O","nokta"] alt kümesi, far (hedef emsal), fmin, fmax (kat aralığı), maxH (m), depth (bina derinliği m), point (nokta bina kenarı m), setback (çekme m), gap (açıklık katsayısı, 0 = otomatik), gh, fh (zemin / normal kat yüksekliği), func, divide (bool), street, cellMin, cellMax }
-- bld: bina. props: floors, gh, fh, roof ("flat"|"gable"|"mono"), pitch (°), func ("konut"|"karma"|"ofis"|"ticaret"|"egitim"|"saglik"|"sosyal"|"sanayi"), lvl ("volume"|"basic"|"detailed"|"context"), tp (tip plan: { kind: "koridor"|"galeri"|"kesitli", evac1, evac2 })
+- bld: bina. props: floors, gh, fh, roof ("flat"|"gable"|"mono"), pitch (°), func ("konut"|"karma"|"ofis"|"ticaret"|"egitim"|"saglik"|"sosyal"|"sanayi" ya da projede tanımlı özel işlev kimliği "u_…"), color ("#rrggbb", işlev rengini ezer), lvl ("volume"|"basic"|"detailed"|"context"), tp (tip plan: { kind: "koridor"|"galeri"|"kesitli", evac1, evac2 })
 - park: yeşil alan
-- parking: otopark. props.park: { kind: "acik"|"bodrum"|"katli"|"avlu", layout: "tek"|"cift"|"cevre", angle (30|45|60|75|90), sw, sd, aisle, levels, perSpot }
+- parking: otopark. props.park: { kind: "acik"|"bodrum"|"katli"|"avlu", layout: "oto" (varsayılan; en çok yer veren yön/açı/düzen)|"tek"|"cift"|"cevre", angle (30|45|60|75|90), sw, sd, aisle, levels, perSpot }
 - road: yol orta çizgisi (en az 2 nokta). props: width (m), noise: { on, speed (km/sa), aadt (araç/gün), heavy (%), hard (%), dba }
 - tree: tek nokta, props.h (m). treeline: çizgi, props: spacing, h
 - stat: istatistik zonu (rapor alanı). demo: yıkım alanı (içine düşen mevcut binalar kaldırılır)

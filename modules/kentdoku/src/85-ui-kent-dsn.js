@@ -54,8 +54,47 @@
       h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
       btn('measure', 'Ölç', 'M'),
       h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
-      h('label', { class: 'kd-tb', title: 'Referans görsel yükle (PNG, JPEG)', 'aria-label': 'Referans görsel yükle' }, ico('ref'),
-        h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'sr', onchange: (e) => { c.kentRefUpload(e.target.files && e.target.files[0]); e.target.value = ''; } })));
+      h('label', { class: 'kd-tb', title: 'Referans yükle (PDF, PNG, JPEG, WebP)', 'aria-label': 'Referans görsel ya da PDF yükle' }, ico('ref'),
+        h('input', { type: 'file', accept: 'application/pdf,.pdf,image/png,image/jpeg,image/webp', class: 'sr', onchange: (e) => { c.kentRefUpload(e.target.files && e.target.files[0]); e.target.value = ''; } })));
+  };
+
+  /* işlev seçici: hazır + kullanıcı işlevleri, en sonda "Yeni işlev…" */
+  function funcSel(label, value, onset) {
+    const list = kent.funcList();
+    return h('label', { class: 'fld2' }, h('span', { class: 'fld2-l' }, label),
+      h('select', { class: 'inp', 'aria-label': label, value: value, onchange: (e) => {
+        const v = e.target.value;
+        if (v !== '__yeni') { onset(v); return; }
+        const name = window.prompt('Yeni işlevin adı (ör. Otel, Spor, Kreş):', '');
+        const id = name ? ctl().kentFuncNew(name) : null;
+        if (id) onset(id); else e.target.value = value;
+      } },
+        list.map((f) => h('option', { key: f.id, value: f.id }, f.label)),
+        h('option', { key: '__yeni', value: '__yeni' }, '+ Yeni işlev…')));
+  }
+  // seçili bina kullanıcı işlevindeyse: adı ve rengi (o işlevdeki bütün binalar için) düzenlenir
+  function customFunc(id) {
+    const f = (P(App.store.get()).funcs || []).find((x) => x.id === id);
+    if (!f) return null;
+    const c = ctl();
+    return h('div', { class: 'kd-row kd-ufunc' },
+      h('input', { class: 'inp', 'aria-label': 'İşlev adı', value: f.label, keep: true, maxlength: 40, onchange: (e) => { const v = e.target.value.trim(); if (v) c.kentFuncUpd(f.id, { label: v.slice(0, 40) }); } }),
+      h('input', { type: 'color', class: 'kd-col', 'aria-label': 'İşlev rengi', value: f.color, keep: true, onchange: (e) => c.kentFuncUpd(f.id, { color: e.target.value }) }),
+      ui.btn('', { icon: 'trash', title: 'İşlevi sil (binaları Konut olur)', onclick: () => { if (window.confirm('“' + f.label + '” işlevi silinsin mi? Bu işlevdeki binalar Konut olur.')) c.kentFuncDel(f.id); } }));
+  }
+  // bina aracının hazır biçimleri (küçük önizlemeli düğmeler)
+  function shapeIcon(id) {
+    const r = D.shapeAt(id, [0, 0], 0, 0, 0);
+    if (!r) return h('svg', { viewBox: '0 0 24 24', width: 22, height: 22, 'aria-hidden': 'true' }, h('path', { d: 'M5 18l3-11 9 2 2 8z', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-dasharray': '2 2' }));
+    const all = r.pts.concat.apply(r.pts, r.holes || []), b = G.bbox(all), sc = 18 / Math.max(b.x1 - b.x0, b.y1 - b.y0);
+    const P2 = (pts) => 'M' + pts.map((q) => (12 + (q[0] - (b.x0 + b.x1) / 2) * sc).toFixed(1) + ' ' + (12 - (q[1] - (b.y0 + b.y1) / 2) * sc).toFixed(1)).join('L') + 'Z';
+    return h('svg', { viewBox: '0 0 24 24', width: 22, height: 22, 'aria-hidden': 'true' }, h('path', { d: P2(r.pts) + (r.holes || []).map(P2).join(''), 'fill-rule': 'evenodd', fill: 'currentColor', 'fill-opacity': 0.22, stroke: 'currentColor', 'stroke-width': 1.4, 'stroke-linejoin': 'round' }));
+  }
+  KU.shapes = function (state) {
+    const k = kent.of(state), c = ctl();
+    if (k.dtool !== 'bld' || k.view !== 'tasarim') return null;
+    return h('div', { class: 'kd-shapes', role: 'toolbar', 'aria-label': 'Bina biçimi' },
+      D.SHAPES.map((s) => h('button', { key: s.id, type: 'button', class: 'kd-shp' + ((k.bshape || 'serbest') === s.id ? ' on' : ''), title: s.label + (s.fn ? ' · tıkla: ' + s.w + ' × ' + s.h + ' m, sürükle: kutuya sığdır (Shift oranı korur)' : ' · köşeleri tek tek çiz'), 'aria-pressed': String((k.bshape || 'serbest') === s.id), onclick: () => c.kentSet({ bshape: s.id }) }, shapeIcon(s.id), h('span', {}, s.label))));
   };
 
   /* araç ipucu şeridi (paftanın üstünde) */
@@ -66,6 +105,8 @@
     else if (k.dtool === 'pan') t = 'Sürükleyerek kaydırın, tekerlekle yakınlaştırın.';
     else if (k.view === 'model') t = '3B: nesneye tıklayıp sürükleyerek taşıyın · koni tutamacıyla katı artırıp azaltın · köşe, kenar ve halka tutamaçlarıyla biçimlendirip döndürün · boşlukta sol tuş döndürür, sağ tuş kaydırır';
     else t = 'Nesneye tıklayın (Shift ekler), sürükleyerek taşıyın, köşelerden düzenleyin · boşlukta sürükleyince kutu seçimi · mevcut binaya tıklayıp tasarıma alabilir ya da yıkabilirsiniz · ? kısayollar';
+    const sh = KU.shapes(state);
+    if (sh) return h('div', { class: 'kd-hintw' }, h('div', { class: 'kd-hint' }, t + ' Hazır biçim seçiliyken tıklayınca biçim yerleşir, sürükleyince kutuya sığar.'), sh);
     return h('div', { class: 'kd-hint' }, t);
   };
 
@@ -101,7 +142,7 @@
       h('div', { class: 'kd-keys-g' },
         row('V', 'Seç'), row('Boşluk + sürükle', 'Kaydır'), row('Tekerlek', 'Yakınlaştır'), row('F', 'Seçime / nesnelere sığdır'),
         Object.keys(T).map((id) => row(T[id].key, T[id].label)),
-        row('Enter · çift tık', 'Çizimi bitir'), row('Backspace', 'Son köşeyi sil (çizerken)'), row('Esc', 'Vazgeç / seçimi bırak'),
+        row('Enter · çift tık', 'Çizimi bitir'), row('Backspace', 'Son köşeyi sil (çizerken)'), row('Esc', 'Vazgeç / seçimi bırak'), row('J', 'Seçili nesnelerin yakın köşelerini birleştir · sürüklerken basılı: güçlü mıknatıs'), row('Alt', 'Sürüklerken yapışmayı kapat'),
         row('Shift', 'Açıyı 15° adımla / seçime ekle'), row('Alt', 'Yapışmayı geçici kapat'),
         row('Delete', 'Seçileni sil'), row('Ctrl + D', 'Çoğalt'), row('Ctrl + A', 'Hepsini seç'), row('Ctrl + L', 'Kilitle / aç'), row('H', 'Gizle'),
         row('Oklar', '1 m kaydır (Shift: 10 m)'), row('Ctrl + Z / Y', 'Geri al / yinele')));
@@ -163,10 +204,20 @@
     const lo = Math.min.apply(null, z), hi = Math.max.apply(null, z), b = G.bbox(o.pts), dg = Math.hypot(b.x1 - b.x0, b.y1 - b.y0) || 1;
     return [['Zemin kotu', nf(lo, 1) + ' – ' + nf(hi, 1) + ' m'], ['Kot farkı', nf(hi - lo, 1) + ' m · ≈ %' + nf((hi - lo) / dg * 100, 1)]];
   }
+  // ölçüyle boyutlandırma (nesnenin kendi yönünde): uzunluk, derinlik, açı; Oranı koru seçeneği
+  function dimsRow(o) {
+    if (!o.pts || o.pts.length < 3 || o.lock || o.t === 'ref' || !kent.dsnDims) return null;
+    const c = ctl(), d = kent.dsnDims(o), keep = !!(kent.rt.ed && kent.rt.ed.keepRatio);
+    return h('div', { class: 'kd-dims' },
+      num('Uzunluk', Math.round(d.L * 10) / 10, { min: 1, max: 2000, step: 0.5, unit: 'm', set: (v) => c.kentDims(o.id, { L: v, keep: keep }) }),
+      num('Derinlik', Math.round(d.D * 10) / 10, { min: 1, max: 2000, step: 0.5, unit: 'm', set: (v) => c.kentDims(o.id, { D: v, keep: keep }) }),
+      num('Açı', Math.round(d.ang * 10) / 10, { min: 0, max: 180, step: 1, unit: '°', set: (v) => c.kentDims(o.id, { ang: v }) }),
+      ui.toggle({ label: 'Oranı koru', on: keep, onclick: () => { kent.rt.ed.keepRatio = !keep; c.kentSet({ rev: kent.of(App.store.get()).rev + 1 }); } }));
+  }
   function geomInfo(o) {
     const closed = o.pts.length > 2 && o.t !== 'road' && o.t !== 'treeline';
     const gr = o.t === 'ref' ? [] : groundRows(o, closed);
-    return closed ? kv([['Alan', nf(G.area(o.pts)) + ' m² · ' + nf(G.area(o.pts) / 10000, 2) + ' ha'], ['Çevre', nf(G.len(o.pts, true), 1) + ' m'], ['Köşe', String(o.pts.length)]].concat(gr)) : kv([['Uzunluk', nf(G.len(o.pts), 1) + ' m'], ['Nokta', String(o.pts.length)]].concat(gr));
+    return closed ? h('div', {}, dimsRow(o), kv([['Alan', nf(G.area(o.pts)) + ' m² · ' + nf(G.area(o.pts) / 10000, 2) + ' ha'], ['Çevre', nf(G.len(o.pts, true), 1) + ' m'], ['Köşe', String(o.pts.length)]].concat(gr))) : kv([['Uzunluk', nf(G.len(o.pts), 1) + ' m'], ['Nokta', String(o.pts.length)]].concat(gr));
   }
 
   function zonePanel(state, o) {
@@ -184,7 +235,7 @@
         num('En az kat', g.fmin, { min: 1, max: 60, set: (v) => set({ fmin: Math.round(v), fmax: Math.max(Math.round(v), g.fmax) }) }),
         num('En çok kat', g.fmax, { min: 1, max: 80, set: (v) => set({ fmax: Math.round(v), fmin: Math.min(Math.round(v), g.fmin) }) }),
         num('En yüksek bina', g.maxH, { min: 6, max: 300, step: 0.5, unit: 'm', set: (v) => set({ maxH: v }) }),
-        sel('İşlev', g.func, D.FUNCS.map((f) => [f.id, f.label]), (v) => set({ func: v }))), null, 'kd-tg'),
+        funcSel('İşlev', g.func, (v) => set({ func: v }))), null, 'kd-tg'),
       ui.section('Ölçüler', h('div', { class: 'sec-box' },
         num('Bina derinliği', g.depth, { min: 8, max: 30, step: 0.5, unit: 'm', set: (v) => set({ depth: v }) }),
         num('Nokta bina kenarı', g.point, { min: 10, max: 45, step: 0.5, unit: 'm', set: (v) => set({ point: v }) }),
@@ -222,7 +273,11 @@
         ui.fld2('Çatı', ui.segmented({ label: 'Çatı', wide: true, value: o.roof || 'flat', options: [{ v: 'flat', label: 'Düz' }, { v: 'gable', label: 'Beşik' }, { v: 'mono', label: 'Tek eğim' }], onchange: (v) => set({ roof: v }) })),
         o.roof && o.roof !== 'flat' ? num('Çatı eğimi', o.pitch || 30, { min: 5, max: 60, step: 1, unit: '°', set: (v) => set({ pitch: v }) }) : null,
         o.roof === 'mono' ? ui.toggle({ label: 'Eğimi ters çevir', on: !!o.flip, onclick: () => set({ flip: !o.flip }) }) : null,
-        sel('İşlev', o.func || 'konut', D.FUNCS.map((f) => [f.id, f.label]), (v) => set({ func: v })),
+        funcSel('İşlev', o.func || 'konut', (v) => set({ func: v })),
+        customFunc(o.func),
+        ui.fld2('Renk', h('div', { class: 'kd-row kd-color' },
+          h('input', { type: 'color', class: 'kd-col', 'aria-label': 'Bina rengi', value: o.color || kent.dsnColor(Object.assign({}, o, { color: null }), 'func'), keep: true, onchange: (e) => set({ color: e.target.value }) }),
+          o.color ? ui.btn('İşlev rengine dön', { onclick: () => set({ color: undefined }) }) : h('span', { class: 'kd-mut' }, 'İşlev rengi'))),
         kv([['Taban alanı', nf(fa) + ' m²'], ['Brüt alan', nf(fa * o.floors) + ' m²'], ['Yükseklik', nf(H, 1) + ' m'], ['Uzunluk × derinlik', nf(dm.L, 1) + ' × ' + nf(dm.D, 1) + ' m'], o.typ ? ['Tipoloji', (D.TYPOLOGIES.find((t) => t.id === o.typ) || {}).label || o.typ] : null])), null, 'kd-mass'),
       ui.section('Ayrıntı düzeyi', h('div', { class: 'sec-box' },
         ui.segmented({ label: 'Ayrıntı düzeyi', wide: true, value: o.lvl || 'basic', options: [{ v: 'volume', label: 'Nötr', title: 'Yalnız görsel kütle; istatistiğe girer' }, { v: 'basic', label: 'Katlı', title: 'Katlara bölünmüş kütle' }, { v: 'detailed', label: 'Tip plan', title: 'Daire, çekirdek ve koridorla' }, { v: 'context', label: 'Bağlam', title: 'Çevre yapısı; istatistiğe girmez' }], onchange: (v) => set({ lvl: v }) }),
@@ -269,8 +324,9 @@
     return [ui.section('Otopark', h('div', { class: 'sec-box' },
       sel('Tür', p.kind, D.PARK_TYPES.map((t) => [t.id, t.label]), (v) => set({ kind: v })),
       p.kind === 'acik' ? [
-        ui.fld2('Yerleşim', ui.segmented({ label: 'Yerleşim', wide: true, value: p.layout, options: [{ v: 'tek', label: 'Tek sıra', title: 'Uzun kenar boyunca, dışarıdan girilen tek sıra' }, { v: 'cift', label: 'Çift sıra', title: 'Aralarında manevra yolu olan sırt sırta sıralar' }, { v: 'cevre', label: 'Çevre', title: 'Kenarlarda birer sıra, ortada çift sıralar' }], onchange: (v) => set({ layout: v }) })),
-        sel('Park açısı', String(p.angle), Object.keys(D.PARK_ANGLES).sort((a, b) => b - a).map((a) => [a, a + '°']), (v) => { const A = D.PARK_ANGLES[v]; set({ angle: Number(v), sd: A.depth, aisle: Math.max(A.aisle, v === '90' ? 6 : A.aisle) }); }),
+        ui.fld2('Yerleşim', ui.segmented({ label: 'Yerleşim', wide: true, value: p.layout, options: [{ v: 'oto', label: 'Otomatik', title: 'Yön, açı ve sıra düzeni alana göre en çok park yeri verecek biçimde seçilir' }, { v: 'tek', label: 'Tek sıra', title: 'Uzun kenar boyunca, dışarıdan girilen tek sıra' }, { v: 'cift', label: 'Çift sıra', title: 'Aralarında manevra yolu olan sırt sırta sıralar' }, { v: 'cevre', label: 'Çevre', title: 'Kenarlarda birer sıra, ortada çift sıralar' }], onchange: (v) => set({ layout: v }) })),
+        p.layout === 'oto' ? (function () { const L = D.parkLayout(o.pts, p); return L.auto ? note('Seçilen düzen: ' + { cift: 'çift sıra', cevre: 'çevre', tek: 'tek sıra' }[L.auto.layout] + ' · ' + L.auto.angle + '° · alan biçimine göre yeniden hesaplanır.') : null; })() : null,
+        p.layout === 'oto' ? null : sel('Park açısı', String(p.angle), Object.keys(D.PARK_ANGLES).sort((a, b) => b - a).map((a) => [a, a + '°']), (v) => { const A = D.PARK_ANGLES[v]; set({ angle: Number(v), sd: A.depth, aisle: Math.max(A.aisle, v === '90' ? 6 : A.aisle) }); }),
         num('Park yeri genişliği', p.sw, { min: 2, max: 4, step: 0.1, unit: 'm', set: (v) => set({ sw: v }) }),
         num('Park yeri derinliği', p.sd, { min: 4, max: 7, step: 0.1, unit: 'm', set: (v) => set({ sd: v }) }),
         num('Manevra yolu', p.aisle, { min: ang.aisle, max: 10, step: 0.1, unit: 'm', set: (v) => set({ aisle: v }), hint: p.angle + '° için en az ' + ang.aisle + ' m' }),
@@ -378,7 +434,9 @@
       body = [ui.section(sel.length + ' nesne seçili', h('div', { class: 'sec-box' },
         kv([['Bina', String(bl.length)], ['Toplam taban', nf(bl.reduce((s, b) => s + G.footArea(b), 0)) + ' m²'], ['Toplam brüt', nf(bl.reduce((s, b) => s + G.footArea(b) * b.floors, 0)) + ' m²']]),
         bl.length ? ui.fld2('Kat (hepsi)', ui.stepper({ label: 'Seçili binaların katı', value: Math.round(bl.reduce((s, b) => s + b.floors, 0) / bl.length), min: 1, max: 80, onchange: (v) => c.kentObj(bl.map((b) => b.id), { floors: v }) })) : null,
-        bl.length ? sel_('İşlev (hepsi)', bl[0].func || 'konut', D.FUNCS.map((f) => [f.id, f.label]), (v) => c.kentObj(bl.map((b) => b.id), { func: v })) : null,
+        bl.length ? funcSel('İşlev (hepsi)', bl[0].func || 'konut', (v) => c.kentObj(bl.map((b) => b.id), { func: v })) : null,
+        bl.length ? ui.fld2('Renk (hepsi)', h('div', { class: 'kd-row kd-color' }, h('input', { type: 'color', class: 'kd-col', 'aria-label': 'Seçili binaların rengi', value: bl[0].color || kent.dsnColor(Object.assign({}, bl[0], { color: null }), 'func'), keep: true, onchange: (e) => c.kentObj(bl.map((b) => b.id), { color: e.target.value }) }), ui.btn('İşlev rengine dön', { onclick: () => c.kentObj(bl.map((b) => b.id), { color: undefined }) }))) : null,
+        bl.length >= 2 || os.length >= 2 ? ui.btn('Köşeleri birleştir (J)', { icon: 'link', title: 'Seçili nesnelerin yakın köşelerini komşu köşe ve kenarlara birleştirir', onclick: () => c.kentWeld() }) : null,
         bl.length ? ui.segmented({ label: 'Ayrıntı düzeyi', wide: true, value: bl.every((b) => b.lvl === bl[0].lvl) ? bl[0].lvl : null, options: [{ v: 'volume', label: 'Nötr' }, { v: 'basic', label: 'Katlı' }, { v: 'detailed', label: 'Tip plan' }, { v: 'context', label: 'Bağlam' }], onchange: (v) => c.kentObj(bl.map((b) => b.id), { lvl: v }) }) : null,
         h('div', { class: 'kd-row' },
           ui.btn('Kilitle', { onclick: () => c.kentLockSel() }), ui.btn('Gizle', { onclick: () => c.kentHideSel() }),
@@ -445,8 +503,8 @@
         mixTot !== 100 ? note('Hedef yüzdelerin toplamı %' + mixTot + '; %100 olmalı (hesapta oranlanır).', 'warn') : note('Üst çubuk hedef, alt çubuk gerçekleşen oran; sağda daire sayısı.'),
         ui.btn('Varsayılana dön', { onclick: () => c.kentTargets({ mix: D.targetsDefault().mix }) })), null, 'kd-mix'),
       ui.section('İşlev dağılımı', h('div', { class: 'sec-box' },
-        s.gfa ? h('div', { class: 'kd-fbar' }, D.FUNCS.filter((f) => s.byFunc[f.id]).map((f) => h('i', { key: f.id, title: f.label + ' · ' + nf(s.byFunc[f.id]) + ' m²', style: { width: (s.byFunc[f.id] / s.gfa * 100).toFixed(2) + '%', background: f.color } }))) : note('Henüz bina yok.'),
-        h('div', { class: 'kd-legend kd-legend-in' }, D.FUNCS.filter((f) => s.byFunc[f.id]).map((f) => h('span', { key: f.id }, h('i', { style: { background: f.color } }), f.label + ' %' + nf(s.byFunc[f.id] / s.gfa * 100))))), null, 'kd-func'),
+        s.gfa ? h('div', { class: 'kd-fbar' }, kent.funcList().filter((f) => s.byFunc[f.id]).map((f) => h('i', { key: f.id, title: f.label + ' · ' + nf(s.byFunc[f.id]) + ' m²', style: { width: (s.byFunc[f.id] / s.gfa * 100).toFixed(2) + '%', background: f.color } }))) : note('Henüz bina yok.'),
+        h('div', { class: 'kd-legend kd-legend-in' }, kent.funcList().filter((f) => s.byFunc[f.id]).map((f) => h('span', { key: f.id }, h('i', { style: { background: f.color } }), f.label + ' %' + nf(s.byFunc[f.id] / s.gfa * 100))))), null, 'kd-func'),
       statZones.length ? ui.section('İstatistik zonları', h('div', { class: 'sec-box' },
         h('table', { class: 'kd-tbl' }, h('thead', {}, h('tr', {}, h('th', {}, 'Zon'), h('th', {}, 'Brüt'), h('th', {}, 'Emsal'), h('th', {}, 'TAKS'), h('th', {}, 'Daire'))),
           h('tbody', {}, statZones.map((z) => { const zs = D.statsIn(z.pts, cur.objs, { targets: tg }); return h('tr', { key: z.id }, h('td', {}, z.name), h('td', { class: 'mono' }, nf(zs.gfa)), h('td', { class: 'mono' }, nf(zs.far, 2)), h('td', { class: 'mono' }, nf(zs.scr, 2)), h('td', { class: 'mono' }, nf(zs.units))); })))), String(statZones.length), 'kd-sz') : null,
@@ -501,6 +559,7 @@
           ui.btn('Simülasyonu çalıştır', { icon: 'target', cls: 'btn-primary', onclick: () => c.kentSimRun(), disabled: !!k.busy }),
           res ? ui.btn('Temizle', { onclick: () => c.kentSimClear() }) : null) : null,
         res && res.kind === 'hours' ? kv([['Gün boyu olası', nf(res.hours, 1) + ' sa'], ['Zemin ortalaması', nf(res.avg, 1) + ' sa'], ['En az 2 saat güneş alan zemin', '%' + nf(res.share2 * 100)], ['Cephe ortalaması', nf(res.facAvg, 1) + ' sa · ' + nf(res.fac.length) + ' nokta']]) : null,
+        res && res.terrain ? note('Arazi kotları hesaba katıldı: binalar kendi zemin kotunda; gölge eğime göre uzar ya da kısalır, tepeler cephe ufkunu kapatır.') : null,
         res && res.kind === 'vsc' ? kv([['Cephe ortalaması', '%' + nf(res.avg, 1)], ['En düşük', '%' + nf(res.min, 1)], ['%27 ve üstü', '%' + nf(res.share27 * 100) + ' nokta'], ['Örnek nokta', nf(res.fac.length)]]) : null,
         s.kind !== 'shadow' ? note('Hesap düz zemin varsayar; binalar prizma (çatı eğimi ufka eklenmez). Mevcut bina yükseklikleri uydu kestirimidir.') : null), null, 'kd-sun'),
       ui.section('Yol gürültüsü', h('div', { class: 'sec-box' },

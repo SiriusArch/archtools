@@ -83,10 +83,10 @@
   const ARR = (list) => (v) => (Array.isArray(v) ? v.filter((x) => list.indexOf(x) >= 0) : undefined);
   const SPEC = {
     common: { lock: BOOL, hide: BOOL },
-    bld: { floors: INT(1, 80), gh: NUM(2.6, 8), fh: NUM(2.6, 6), roof: ENUM(['flat', 'gable', 'mono']), pitch: NUM(5, 60), flip: BOOL, func: ENUM(D.FUNCS.map((f) => f.id)), lvl: ENUM(['volume', 'basic', 'detailed', 'context']), tp: SUB({ kind: ENUM(['koridor', 'galeri', 'kesitli']), evac1: NUM(5, 40), evac2: NUM(10, 80), corr: NUM(1.2, 3.5), gal: NUM(1.2, 3.5) }) },
+    bld: { floors: INT(1, 80), gh: NUM(2.6, 8), fh: NUM(2.6, 6), roof: ENUM(['flat', 'gable', 'mono']), pitch: NUM(5, 60), flip: BOOL, func: (v) => (typeof v === 'string' && (kent.funcList ? kent.funcList() : D.FUNCS).some((f) => f.id === v) ? v : undefined), color: (v) => (typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v) ? v : undefined), lvl: ENUM(['volume', 'basic', 'detailed', 'context']), tp: SUB({ kind: ENUM(['koridor', 'galeri', 'kesitli']), evac1: NUM(5, 40), evac2: NUM(10, 80), corr: NUM(1.2, 3.5), gal: NUM(1.2, 3.5) }) },
     zone: { gen: SUB({ typs: ARR(['lamel', 'L', 'U', 'O', 'nokta']), far: NUM(0.1, 12), fmin: INT(1, 60), fmax: INT(1, 80), maxH: NUM(6, 300), depth: NUM(8, 30), point: NUM(10, 45), setback: NUM(0, 30), gap: NUM(0, 3), gh: NUM(2.6, 8), fh: NUM(2.6, 6), func: ENUM(D.FUNCS.map((f) => f.id)), divide: BOOL, street: NUM(1, 50), cellMin: NUM(30, 300), cellMax: NUM(30, 400) }) },
     road: { width: NUM(2, 60), noise: SUB({ on: BOOL, speed: NUM(20, 130), aadt: NUM(100, 150000), heavy: NUM(0, 60), hard: NUM(0, 100), dba: NUM(40, 75) }) },
-    parking: { park: SUB({ kind: ENUM(['acik', 'bodrum', 'katli', 'avlu']), layout: ENUM(['tek', 'cift', 'cevre']), angle: (v) => ([30, 45, 60, 75, 90].indexOf(v) >= 0 ? v : undefined), sw: NUM(2, 4), sd: NUM(4, 7), aisle: NUM(3, 10), levels: INT(1, 10), perSpot: NUM(15, 40) }) },
+    parking: { park: SUB({ kind: ENUM(['acik', 'bodrum', 'katli', 'avlu']), layout: ENUM(['oto', 'tek', 'cift', 'cevre']), angle: (v) => ([30, 45, 60, 75, 90].indexOf(v) >= 0 ? v : undefined), sw: NUM(2, 4), sd: NUM(4, 7), aisle: NUM(3, 10), levels: INT(1, 10), perSpot: NUM(15, 40) }) },
     tree: { h: NUM(2, 40) },
     treeline: { spacing: NUM(2, 40), h: NUM(2, 40) },
   };
@@ -126,7 +126,7 @@
       const list = objs().filter((o) => !types || types.indexOf(o.t) >= 0);
       return {
         scenario: { id: scen().id, name: scen().name }, scenarios: P().scen.map((s) => ({ id: s.id, name: s.name, favourite: !!s.fav, objects: s.objs.length })),
-        targets: P().targets, selected: K().sel, objects: list.slice(0, 400).map(objOut), truncated: list.length > 400 ? list.length - 400 : 0,
+        targets: P().targets, functions: (P().funcs || []).map((f) => ({ id: f.id, label: f.label })), selected: K().sel, objects: list.slice(0, 400).map(objOut), truncated: list.length > 400 ? list.length - 400 : 0,
         origin: P().origin ? { lat: P().origin.lat, lon: P().origin.lon } : null,
       };
     },

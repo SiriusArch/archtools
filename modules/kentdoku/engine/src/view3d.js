@@ -226,9 +226,15 @@ function resize() {
   ortho.updateProjectionMatrix();
   render();
 }
+const _v3 = new THREE.Vector3();
 export function render() {
   if (!renderer || !camera) return;
-  if (handleGroup) { const d = camera.position.distanceTo(controls.target), s0 = isOrtho ? (ortho.top - ortho.bottom) / ortho.zoom / 90 : d / 90; handleGroup.children.forEach(m => { if (m.userData.hk) m.scale.setScalar(s0 * (m.userData.sz || 1)); }); }
+  // tutamaç ve taslak noktaları: her biri kendi kamera uzaklığına göre ölçeklenir, ekranda hep ≈ 15 px görünür
+  if (handleGroup || draftObj) {
+    const H = renderer.domElement.clientHeight || 600, tf = 2 * Math.tan((camera.fov || 45) * Math.PI / 360);
+    const wpp = (m) => (isOrtho ? (ortho.top - ortho.bottom) / ortho.zoom / H : camera.position.distanceTo(m.getWorldPosition(_v3)) * tf / H);
+    [handleGroup, draftObj].forEach(g => g && g.children.forEach(m => { if (m.userData.hk) m.scale.setScalar(wpp(m) * 10 * (m.userData.sz || 1)); }));
+  }
   renderer.render(scene, camera);
 }
 
@@ -617,9 +623,9 @@ export function setHandles(list) {
   if (handleGroup) { disposeGroup(handleGroup); handleGroup = null; }
   if (!list || !list.length) { render(); return; }
   handleGroup = new THREE.Group(); handleGroup.name = 'Tutamaclar';
-  const col = { vtx: 0xffffff, edge: 0xdfe7fb, rot: 0x2f62d9, height: 0x17181b, w: 0xffffff, sp: 0xffffff, move: 0x2f62d9 };
+  const col = { vtx: 0xffffff, edge: 0xdfe7fb, rot: 0x2f62d9, height: 0x17181b, w: 0xffffff, sp: 0xffffff, move: 0x2f62d9, sc: 0x2f62d9 };
   list.forEach(h => {
-    const geo2 = h.kind === 'height' ? new THREE.ConeGeometry(0.9, 2.2, 16) : h.kind === 'edge' ? new THREE.BoxGeometry(1.3, 1.3, 1.3) : h.kind === 'rot' ? new THREE.TorusGeometry(0.9, 0.28, 8, 24) : new THREE.SphereGeometry(0.75, 16, 12);
+    const geo2 = h.kind === 'height' ? new THREE.ConeGeometry(0.9, 2.2, 16) : h.kind === 'edge' ? new THREE.BoxGeometry(1.3, 1.3, 1.3) : h.kind === 'sc' ? new THREE.BoxGeometry(1.1, 1.1, 1.1) : h.kind === 'rot' ? new THREE.TorusGeometry(0.9, 0.28, 8, 24) : new THREE.SphereGeometry(0.75, 16, 12);
     const m = new THREE.Mesh(geo2, new THREE.MeshBasicMaterial({ color: col[h.kind] || 0xffffff, depthTest: false, transparent: true, opacity: 0.95 }));
     const rim = new THREE.Mesh(geo2, new THREE.MeshBasicMaterial({ color: 0x2f62d9, depthTest: false, wireframe: true, transparent: true, opacity: 0.8 }));
     m.add(rim);
@@ -636,9 +642,18 @@ export function pickHandle(cx, cy) {
   if (!handleGroup) return null;
   setRay(cx, cy);
   const hit = ray.intersectObjects(handleGroup.children, true)[0];
-  if (!hit) return null;
-  let o = hit.object; while (o && !o.userData.hk) o = o.parent;
-  return o ? o.userData.hk : null;
+  if (hit) { let o = hit.object; while (o && !o.userData.hk) o = o.parent; if (o) return o.userData.hk; }
+  // ışın değmediyse ekranda en yakın tutamaç (18 px içinde): uzaktan da rahat tutulur
+  const r = renderer.domElement.getBoundingClientRect();
+  let best = null;
+  handleGroup.children.forEach(m => {
+    if (!m.userData.hk) return;
+    const v = m.getWorldPosition(_v3).project(camera);
+    if (v.z > 1) return;
+    const d = Math.hypot(r.left + (v.x + 1) / 2 * r.width - cx, r.top + (1 - v.y) / 2 * r.height - cy);
+    if (d <= 18 && (!best || d < best.d)) best = { d: d, k: m.userData.hk };
+  });
+  return best ? best.k : null;
 }
 /** çizim taslağı: noktalar (bağlam metresi), kapalı mı */
 export function setDraft(pts, closed) {
@@ -648,7 +663,7 @@ export function setDraft(pts, closed) {
     if (pts.length >= 2) { const l = lineObj(pts, 0.5, 0x2f62d9, !!closed, false); l.material.depthTest = false; l.renderOrder = 998; draftObj.add(l); }
     pts.forEach((q, i) => { const m = new THREE.Mesh(new THREE.SphereGeometry(i === 0 ? 0.9 : 0.6, 12, 10), new THREE.MeshBasicMaterial({ color: i === 0 ? 0x2f62d9 : 0xffffff, depthTest: false })); m.position.set(q[0], 0.6 + tz(q[0], q[1]), -q[1]); m.renderOrder = 999; m.userData.hk = 'draft'; m.userData.sz = 1; draftObj.add(m); });
     scene.add(draftObj);
-    const d = viewInfo().d / 90; draftObj.children.forEach(m => { if (m.isMesh) m.scale.setScalar(d); });
+    void 0; // ölçek render() içinde (ekranda sabit boyut)
   }
   render();
 }

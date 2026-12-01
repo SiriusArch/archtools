@@ -7,7 +7,8 @@
      scen: [{ id, name, fav, objs: [...] }],   // senaryolar (tasarım seçenekleri)
      cur: id,                         // açık senaryo
      targets: { far, scr, floors, units, parkRatio, green, eff, mix: { '1+1': % … } },
-     hideCtx: false                   // proje sınırı içindeki mevcut (bağlam) binaları gizle
+     hideCtx: false,                  // proje sınırı içindeki mevcut (bağlam) binaları gizle
+     funcs: [{ id, label, color }]    // kullanıcının tanımladığı bina işlevleri (hazır işlevlere ek)
    }
    Nesne türleri (t): site · zone · bld · park · road · parking · tree · treeline · stat · ref · noise
    Ortak alanlar: id, t, name, pts ([[x, y], …] metre), lock, hide. Türlere özgü alanlar 85-ui-kent-dsn.js'te.
@@ -24,7 +25,7 @@
 
   function defaults() {
     const s = { id: uid('s'), name: 'Senaryo 1', fav: false, objs: [] };
-    return { v: 1, origin: null, scen: [s], cur: s.id, targets: D.targetsDefault(), hideCtx: false };
+    return { v: 1, origin: null, scen: [s], cur: s.id, targets: D.targetsDefault(), hideCtx: false, funcs: [] };
   }
   function cur(k) { return (k.scen.find((s) => s.id === k.cur) || k.scen[0]); }
 
@@ -54,6 +55,7 @@
       case 'del': return withK(next, mapCur(k, (o) => o.filter((x) => a.ids.indexOf(x.id) < 0 && !(x.zone && a.ids.indexOf(x.zone) >= 0))));
       case 'targets': return withK(next, Object.assign({}, k, { targets: Object.assign({}, k.targets, a.patch) }));
       case 'hideCtx': return withK(next, Object.assign({}, k, { hideCtx: !!a.on }));
+      case 'funcs': return withK(next, Object.assign({}, k, { funcs: cleanFuncs(a.funcs) }));
       case 'scenNew': {
         const s = { id: uid('s'), name: a.name || 'Senaryo ' + (k.scen.length + 1), fav: false, objs: a.copy ? JSON.parse(JSON.stringify(cur(k).objs)) : (a.keepSite ? cur(k).objs.filter((o) => o.t === 'site' || o.t === 'ref' || o.t === 'stat').map((o) => JSON.parse(JSON.stringify(o))) : []) };
         return withK(next, Object.assign({}, k, { scen: k.scen.concat([s]), cur: s.id }));
@@ -76,7 +78,7 @@
   KD.toExt = function (project) {
     const k = project.kent;
     if (!k || !k.scen.some((s) => s.objs.length)) return {};
-    const out = { version: 1, origin: k.origin, current: k.cur, targets: k.targets, hideContext: !!k.hideCtx, scenarios: k.scen.map((s) => ({ id: s.id, name: s.name, favourite: !!s.fav, objects: s.objs })) };
+    const out = { version: 1, origin: k.origin, current: k.cur, targets: k.targets, hideContext: !!k.hideCtx, functions: k.funcs || [], scenarios: k.scen.map((s) => ({ id: s.id, name: s.name, favourite: !!s.fav, objects: s.objs })) };
     if (!App.autosaving) {
       out.images = {};
       k.scen.forEach((s) => s.objs.forEach((o) => { if (o.t === 'ref' && o.img && KD.imgs[o.img]) out.images[o.img] = KD.imgs[o.img]; }));
@@ -87,17 +89,25 @@
 
   const num = (v, d) => (v === null || v === undefined || v === '' || !isFinite(Number(v)) ? d : Number(v));
   function cleanPts(p) { return Array.isArray(p) ? p.filter((q) => Array.isArray(q) && q.length >= 2 && isFinite(q[0]) && isFinite(q[1])).map((q) => [Number(q[0]), Number(q[1])]).slice(0, 2000) : []; }
-  const TYPES = ['site', 'zone', 'bld', 'park', 'road', 'parking', 'tree', 'treeline', 'stat', 'ref', 'noise'];
+  const TYPES = ['site', 'zone', 'bld', 'park', 'road', 'parking', 'tree', 'treeline', 'stat', 'demo', 'ref', 'noise'];
+  const HEX = /^#[0-9a-fA-F]{6}$/;
+  function cleanFuncs(list) {
+    if (!Array.isArray(list)) return [];
+    const seen = new Set(D.FUNCS.map((f) => f.id));
+    return list.filter((f) => f && typeof f.id === 'string' && /^u_[a-z0-9]{1,20}$/.test(f.id) && !seen.has(f.id) && (seen.add(f.id), true))
+      .slice(0, 40).map((f) => ({ id: f.id, label: String(f.label || 'İşlev').slice(0, 40), color: HEX.test(f.color) ? f.color : '#C9B79C' }));
+  }
+  KD.cleanFuncs = cleanFuncs;
   function cleanObj(o) {
     if (!o || TYPES.indexOf(o.t) < 0) return null;
     const x = JSON.parse(JSON.stringify(o));
     x.id = String(x.id || uid()).slice(0, 40);
     x.pts = cleanPts(x.pts);
     if (x.holes) x.holes = Array.isArray(x.holes) ? x.holes.map(cleanPts).filter((h) => h.length >= 3) : undefined;
-    if (x.t === 'bld') { x.floors = Math.max(1, Math.min(120, Math.round(num(x.floors, 4)))); x.fh = num(x.fh, 3.1); x.gh = num(x.gh, 4.5); }
+    if (x.t === 'bld') { x.floors = Math.max(1, Math.min(120, Math.round(num(x.floors, 4)))); x.fh = num(x.fh, 3.1); x.gh = num(x.gh, 4.5); if (x.color != null && !HEX.test(x.color)) delete x.color; if (x.func != null) x.func = String(x.func).slice(0, 24); }
     if (x.t === 'tree' && x.pts.length < 1) return null;
     if ((x.t === 'road' || x.t === 'treeline' || x.t === 'noise') && x.pts.length < 2) return null;
-    if (['site', 'zone', 'bld', 'park', 'parking', 'stat'].indexOf(x.t) >= 0 && x.pts.length < 3) return null;
+    if (['site', 'zone', 'bld', 'park', 'parking', 'stat', 'demo'].indexOf(x.t) >= 0 && x.pts.length < 3) return null;
     if (x.name != null) x.name = String(x.name).slice(0, 80);
     return x;
   }
@@ -110,7 +120,7 @@
     if (!scen.length) return {};
     const tg = Object.assign(D.targetsDefault(), x.targets && typeof x.targets === 'object' ? x.targets : {});
     const o = x.origin && isFinite(x.origin.lat) && isFinite(x.origin.lon) ? { lat: Number(x.origin.lat), lon: Number(x.origin.lon) } : null;
-    return { kent: { v: 1, origin: o, scen: scen, cur: scen.some((s) => s.id === x.current) ? x.current : scen[0].id, targets: tg, hideCtx: !!x.hideContext } };
+    return { kent: { v: 1, origin: o, scen: scen, cur: scen.some((s) => s.id === x.current) ? x.current : scen[0].id, targets: tg, hideCtx: !!x.hideContext, funcs: cleanFuncs(x.functions) } };
   });
 
   /* ---------------- referans görsel deposu (IndexedDB) ---------------- */
