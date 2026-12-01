@@ -16937,8 +16937,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
    --------------------------------------------------------------------------
    • Çerçeve: haritanın üstünde cam görünümlü dikdörtgen. İçinden sürükleyince taşınır,
      köşe ve kenar tutamaçlarından boyutlandırılır. Oran kilidi (varsayılan kilitli, ui.kent.lock) kilitliyken
-     tutamaçlar çerçevenin oranını korur (kare kare kalır); kilit açıkken serbestçe dikdörtgene çekilir.
-     Shift kilidi o sürükleme için tersine çevirir, Alt merkezden boyutlandırır.
+     çerçeve dikdörtgen kalır, en ve boy ayrı ayrı değişir (Shift oranı korur, Alt merkezden); kilit açıkken
+     serbest biçimli çokgen olur (PG).
      Ortasında ölçü (G × Y m) ve alan (m², ha) canlı okunur. Ok tuşları 10 m (Shift 50 m) kaydırır.
      Çerçeve harita merkezinden bağımsızdır; "Paftayı oluştur" çerçevenin merkezini ve ölçüsünü kullanır.
    • Cetvel: "Ölç" ile haritaya tıklayarak nokta eklenir; kenar uzunlukları, toplam uzunluk ve
@@ -17041,9 +17041,9 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       bLock.innerHTML = (lock ? ICON.lock : ICON.unlock) + '<span>' + (lock ? 'Oran kilitli' : 'Serbest biçim') + '</span>';
       bLock.classList.toggle('on', lock);
       bLock.setAttribute('aria-pressed', String(lock));
-      const t = lock ? 'Oran kilitli: köşe ve kenarlar çerçevenin oranını korur (kare kare kalır). Kilidi açmak için tıklayın' : 'Serbest biçim: her köşe ayrı taşınır (üçgen, asimetrik dörtgen…); kenardaki + ile köşe eklenir, köşeye çift tıklayınca silinir. Dikdörtgene dönmek için tıklayın';
+      const t = lock ? 'Oran kilitli: çerçeve dikdörtgen kalır; köşe ve kenarlardan en ve boy ayrı ayrı değişir (Shift: oranı koru). Serbest biçim (üçgen, asimetrik) için kilidi açın' : 'Serbest biçim: her köşe ayrı taşınır (üçgen, asimetrik dörtgen…); kenardaki + ile köşe eklenir, köşeye çift tıklayınca silinir. Dikdörtgene dönmek için tıklayın';
       bLock.title = t; bLock.setAttribute('aria-label', t);
-      box.title = 'Sürükleyerek taşıyın · köşe ve kenarlardan boyutlandırın' + (lock ? ' (oran kilitli; Shift: serbest)' : ' (Shift: oranı koru)') + ' · Alt: merkezden';
+      box.title = 'Sürükleyerek taşıyın · köşe ve kenarlardan boyutlandırın' + ' (Shift: oranı koru)' + ' · Alt: merkezden';
     }
     box.setAttribute('aria-label', 'Çizilecek alan: ' + labA.textContent + ', ' + labB.textContent + '. Sürükleyerek taşıyın, köşelerden boyutlandırın, ok tuşlarıyla kaydırın.');
   }
@@ -17070,8 +17070,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       const ll = M.containerPointToLatLng([drag.c0.x + p.x - drag.p0.x, drag.c0.y + p.y - drag.p0.y]);
       live = { lat: ll.lat, lon: ll.lng, w: drag.f0.w, h: drag.f0.h };
     } else {
-      const lock = get().lock !== false;
-      live = resize(drag, M.containerPointToLatLng([p.x, p.y]), e.shiftKey ? !lock : lock, e.altKey);
+      // kilitliyken çerçeve dikdörtgendir: köşe ve kenarlar en / boyu ayrı ayrı değiştirir (kare de dikdörtgen de olur); Shift oranı korur
+      live = resize(drag, M.containerPointToLatLng([p.x, p.y]), e.shiftKey, e.altKey);
     }
     schedule();
   }
@@ -17092,7 +17092,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     }
     let f = fromBounds(b);
     if (keepRatio && k.length === 1) {
-      // oran kilitli + kenar: diğer kenar aynı oranda büyür / küçülür, o eksende merkez sabit
+      // Shift + kenar: diğer kenar aynı oranda büyür / küçülür, o eksende merkez sabit
       const horiz = k === 'e' || k === 'w';
       let sc = horiz ? f.w / f0.w : f.h / f0.h;
       sc = Math.min(sc, kent.FRAME_MAX / Math.max(f0.w, f0.h));
@@ -17108,7 +17108,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       return fromBounds(b);
     }
     if (keepRatio && k.length === 2) {
-      // oran kilitli + köşe: başlangıç oranı korunur (işaretçinin köşegen üzerindeki izdüşümü); karşı köşe sabit kalır
+      // Shift + köşe: başlangıç oranı korunur (işaretçinin köşegen üzerindeki izdüşümü); karşı köşe sabit kalır
       const r = f0.h / f0.w, sw = f.w / f0.w, sh = f.h / f0.h;
       const s = (sw * f0.w * f0.w + sh * f0.h * f0.h) / (f0.w * f0.w + f0.h * f0.h);
       let w = f0.w * s, h = f0.h * s;
