@@ -214,6 +214,7 @@
       h('div', { key: 'kv-dsn', class: 'kent-view kent-dsn' + (view === 'tasarim' ? ' on' : ''), tabindex: '0', 'aria-label': 'Tasarım çizim alanı', ref: (el) => c.kentDsnRef(el) }),
       view === 'tasarim' && ui.kentDsn ? h('div', { key: 'kv-dsn-ui', class: 'kd-ui' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
       view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.legend(state)) : null,
+      ui.kentAi ? h('div', { key: 'kv-ai', class: 'ka-wrap' }, ui.kentAi.panel(state)) : null,
       overlay);
 
     const m = has ? rt.data.meta : null;
@@ -241,6 +242,7 @@
         view === 'model' ? { k: 'icon', label: 'Görüntü al', icon: 'copy', onclick: () => c.kentShot(), disabled: !has, title: '3B görünümü PNG olarak indir' } : null,
         { k: 'sep' },
         { k: 'btn', label: 'Dışa aktar', icon: 'download', onclick: () => c.kentSet({ tab: 'aktar' }), disabled: !has, title: 'SVG, PDF, PNG, DXF, OBJ, SketchUp, STL, GeoJSON' },
+        ui.kentAi ? ui.kentAi.button(state) : null,
       ],
     });
   };

@@ -91,6 +91,8 @@
     status: function () { return status; },
     enabled: function () { return status !== 'off' && status !== 'init'; },
     info: function () { return info; },
+    // yapay zekâ asistanı gibi kimlik isteyen uç noktalar için (yalnızca bu tarayıcının kendi kimliği)
+    cred: function () { return cred || read(); },
     KINDS: KINDS,
 
     init: function () {

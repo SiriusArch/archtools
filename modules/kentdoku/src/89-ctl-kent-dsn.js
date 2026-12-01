@@ -616,6 +616,7 @@
     schedule();
   }
   ctl.kentDsnAdd = function (o) { ensureOrigin(); add(o); };
+  ctl.kentEnsureOrigin = ensureOrigin;
 
   /* ---------------- araç ve klavye ---------------- */
   ctl.kentTool = function (t) {

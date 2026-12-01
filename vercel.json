@@ -6,7 +6,7 @@
   "outputDirectory": "public",
   "cleanUrls": true,
   "trailingSlash": false,
-  "functions": { "api/*.js": { "maxDuration": 10, "memory": 256 } },
+  "functions": { "api/v.js": { "maxDuration": 10, "memory": 256 }, "api/admin.js": { "maxDuration": 10, "memory": 256 }, "api/kent-ai.js": { "maxDuration": 60, "memory": 512 } },
   "headers": [
     {
       "source": "/(.*)",

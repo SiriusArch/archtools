@@ -27,6 +27,20 @@ Parolanızı sorar (en az 14 karakter; boşluklu uzun bir cümle idealdir) ve ş
 Çıktıyı Vercel'e yapıştırın (*Production*), sonra terminali temizleyin. TOTP için yazdırılan `otpauth://…` adresini kimlik doğrulayıcı uygulamanıza ekleyin.
 İletişim e-postasını **depoya yazmayın** (depo herkese açıksa kişisel adresiniz sızar); yalnızca ortam değişkeni olarak girin.
 
+## 2b. Kent Dokusu planlama asistanı (isteğe bağlı, ücretli)
+Asistan Claude API'yi (`claude-opus-5-5`) kullanır; çağrılar **sizin Anthropic hesabınıza faturalanır**. Anahtar yalnızca Vercel ortam değişkenindedir, tarayıcıya gitmez.
+
+| Değişken | Anlamı | Zorunlu |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | [Claude Console](https://platform.claude.com/) → API Keys'ten alınan anahtar. Tanımlanmazsa asistan kapalıdır ("yapılandırılmamış" der). | asistan için evet |
+| `KENT_AI_PER_10MIN` · `KENT_AI_PER_DAY` | ziyaretçi başına model çağrısı sınırı (varsayılan 25 / 10 dk, 150 / gün) | hayır |
+| `KENT_AI_DAILY` | site geneli günlük model çağrısı sınırı (varsayılan 2000) | hayır |
+
+- Asistan **ziyaretçi profili** (1. bölümdeki Upstash deposu) olmadan çalışmaz: kimlik ve hız sınırları ona bağlıdır. Bir kullanıcı sorusu birkaç model çağrısı (araç adımı) tutabilir.
+- Maliyeti sınırlamak için Console'da çalışma alanına aylık **harcama sınırı** koymanız önerilir.
+- Yerel deneme: `ANTHROPIC_API_KEY=… KENT_AI_OPEN=1 node tools/dev-server.mjs` (profil deposu olmadan; yalnızca yerelde kullanın).
+- Asistan iletileri ve tasarım verisini Anthropic'e gönderir; aydınlatma metninde (4. bölüm) belirtilmiştir.
+
 ## 3. Yayın
 `main` dalına gönderince Vercel yeniden yayınlar. `public/` klasörü depodadır (derleme adımı yok); kaynak değiştirdiyseniz önce `python3 build.py` çalıştırıp `public/` değişikliklerini de ekleyin.
 

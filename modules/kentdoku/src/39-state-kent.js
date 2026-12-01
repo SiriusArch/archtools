@@ -33,7 +33,8 @@
     noise: true,           // yol gürültü bantları
     cmp: [], cmpBase: null, diff: false, // senaryo karşılaştırma
     sim: { kind: 'shadow', season: 'ilkbahar', m: 3, d: 20, h: 12, h0: 8, h1: 18, step: 0.5, tz: null, run: 0 },
-    genMsg: null           // son üretimin raporu
+    genMsg: null,          // son üretimin raporu
+    ai: { open: false, mode: 'ask', rev: 0 } // yapay zekâ asistanı paneli: açık mı, değişiklikler onaylı mı (ask) doğrudan mı (auto)
   };
 
   const SIZES = [100, 150, 200, 250, 300, 500, 750, 1000, 1500, 2000, 3000];
