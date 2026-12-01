@@ -175,6 +175,7 @@
     if (v === 'map') setTimeout(function () { if (rt.map) rt.map.invalidate(); }, 40);
     if (v === 'plan') setTimeout(ctl.kentFitIfIdle, 30);
     if (v === 'model') setTimeout(ensure3d, 30);
+    if (v === 'tasarim' && ctl.kentDsnOpen) ctl.kentDsnOpen();
   };
 
   // 2B pafta: kaydır / yakınlaştır (store'a yazılmaz; doğrudan CSSOM)
@@ -223,14 +224,18 @@
     if (rt.v3 && rt.v3.ready()) rt.v3.attach(el);
   };
   function ensure3d() {
-    if (!rt.data || !rt.eng || !rt.modelEl) return Promise.resolve(null);
+    // bağlam verisi yoksa yalnız tasarım: boş bir bağlam (tasarımın kutusu) kullanılır
+    const data = rt.data || (kent.dsnStub && kent.dsnStub());
+    if (!data || !rt.eng || !rt.modelEl) return Promise.resolve(null);
     const first = !rt.v3;
     if (first || rt.dirty3d) set({ busy: { title: '3B model', msg: first ? 'Görüntüleyici yükleniyor…' : 'Binalar yükseltiliyor…', frac: first ? 0.3 : 0.7 } });
     return (rt.v3 ? Promise.resolve(rt.v3) : rt.eng.load3d().then(function (v) { rt.v3 = v; return v; })).then(function (v) {
       return new Promise(function (res) { setTimeout(function () { res(v); }, 30); });
     }).then(function (v) {
       v.init(rt.modelEl);
-      if (rt.dirty3d) { v.build(rt.data, get().style); v.setOrtho(!!get().axo); rt.dirty3d = false; }
+      const skip = kent.dsnSkip ? kent.dsnSkip() : null, sk = skip ? skip.key : '';
+      if (rt.dirty3d || rt.skipKey !== sk || rt.v3Data !== data) { v.build(data, get().style, skip ? skip.fn : null); v.setOrtho(!!get().axo); rt.dirty3d = false; rt.skipKey = sk; rt.v3Data = data; rt.dsn3dKey = null; }
+      if (kent.dsn3d) kent.dsn3d(v);
       v.render();
       set({ busy: null });
       return v;
@@ -240,6 +245,7 @@
       return null;
     });
   }
+  ctl.kentEnsure3d = ensure3d;
   ctl.kentAxo = function () { const on = !get().axo; set({ axo: on }); if (rt.v3 && rt.v3.ready()) rt.v3.setOrtho(on); };
   ctl.kentReset3d = function () { if (rt.v3 && rt.v3.ready()) rt.v3.resetView(); };
 
@@ -251,7 +257,7 @@
   }
   /* SketchUp: .skp kapalı (lisanslı) bir biçimdir, tarayıcıda yazılamaz. SketchUp'ın doğrudan içe aktardığı COLLADA (.dae)
      üretilir: OBJ çıktısı (üçgenler, metre, Y yukarı) katman adlarıyla ayrı geometrilere ve renkli malzemelere çevrilir. */
-  const DAE_COL = { Zemin: '#EDEDEA', Binalar: '#D9D7D2', Yollar: '#BDBDBD', Yaya_Yollari: '#CFCBC2', Rayli_Sistem: '#8A8A8A', Su: '#9CC3DE', Yesil_Alan: '#B5CFA0', Tarim: '#DCD6B0' };
+  const DAE_COL = { Zemin: '#EDEDEA', Binalar: '#D9D7D2', Yollar: '#BDBDBD', Yaya_Yollari: '#CFCBC2', Rayli_Sistem: '#8A8A8A', Su: '#9CC3DE', Yesil_Alan: '#B5CFA0', Tarim: '#DCD6B0', Tasarim_Binalar: '#E9C46A', Tasarim_Cati: '#C9A24A', Tasarim_Park: '#A9CB92', Tasarim_Otopark: '#C9C9C6', Tasarim_Zon: '#F2E2B5', Tasarim_Yol: '#9A9A97', Tasarim_Agac_Tac: '#6E9B5A', Tasarim_Agac_Govde: '#7A5C44' };
   function objToDae(obj) {
     const lines = obj.split('\n'), V = [], groups = [];
     let g = null;
@@ -263,7 +269,13 @@
         const t = l.split(' '), a = [];
         for (let j = 1; j < t.length; j++) if (t[j]) { const n = parseInt(t[j], 10); a.push(n < 0 ? V.length / 3 + n : n - 1); }
         for (let j = 1; j + 1 < a.length; j++) g.idx.push(a[0], a[j], a[j + 1]); // çokgeni üçgen yelpazesine böl
-      } else if (l.charCodeAt(0) === 111 && l.charCodeAt(1) === 32) { g = { name: l.slice(2).trim().replace(/[^A-Za-z0-9_]/g, '_') || 'Model', idx: [] }; groups.push(g); } // "o "
+      } else if (l.charCodeAt(0) === 111 && l.charCodeAt(1) === 32) { // "o "
+        // aynı adlı nesneler (ör. renk gruplarına ayrılmış tasarım binaları) ayrı kimlik alır
+        const base = l.slice(2).trim().replace(/[^A-Za-z0-9_]/g, '_') || 'Model';
+        let nm = base, n2 = 2;
+        while (groups.some((q) => q.name === nm)) nm = base + '_' + n2++;
+        g = { name: nm, idx: [], key: base }; groups.push(g);
+      }
     }
     const esc = (x) => x.replace(/[^A-Za-z0-9_]/g, '_');
     const rgb = (hx) => [1, 3, 5].map((i) => (parseInt(hx.slice(i, i + 2), 16) / 255).toFixed(3)).join(' ');
@@ -273,7 +285,7 @@
       '<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">',
       '<asset><contributor><authoring_tool>archtools Kent Dokusu</authoring_tool></contributor><created>' + new Date().toISOString() + '</created><unit name="meter" meter="1"/><up_axis>Y_UP</up_axis></asset>',
       '<library_effects>');
-    used.forEach((q) => { const n = esc(q.name); out.push('<effect id="fx_' + n + '"><profile_COMMON><technique sid="c"><lambert><diffuse><color>' + rgb(DAE_COL[q.name] || '#D9D7D2') + ' 1</color></diffuse></lambert></technique></profile_COMMON></effect>'); });
+    used.forEach((q) => { const n = esc(q.name); out.push('<effect id="fx_' + n + '"><profile_COMMON><technique sid="c"><lambert><diffuse><color>' + rgb(DAE_COL[q.name] || DAE_COL[q.key] || '#D9D7D2') + ' 1</color></diffuse></lambert></technique></profile_COMMON></effect>'); });
     out.push('</library_effects><library_materials>');
     used.forEach((q) => { const n = esc(q.name); out.push('<material id="mat_' + n + '" name="' + n + '"><instance_effect url="#fx_' + n + '"/></material>'); });
     out.push('</library_materials><library_geometries>');
@@ -301,19 +313,25 @@
   ctl.kentObjToDae = objToDae; // test için
 
   ctl.kentExport = function (kind) {
-    if (!rt.data || !rt.eng || get().busy) return;
-    const X = rt.eng.X, m = rt.data.meta, base = fileBase(), k = get(), topo = rt.site && rt.site.terrain;
+    // bağlam verisi yoksa yalnız tasarım (boş bağlam) dışa aktarılır
+    const data = rt.data || (kent.dsnStub && kent.dsnStub());
+    if (!data || !rt.eng || get().busy) return;
+    const X = rt.eng.X, m = data.meta, base = fileBase(), k = get(), topo = rt.data && rt.site && rt.site.terrain;
+    // tasarım katmanı: paftaya (SVG/PNG/PDF), DXF ve GeoJSON'a eklenir
+    const svg = kent.dsnSVG ? kent.dsnSVG(rt.data ? rt.svg : null, data) : rt.svg;
+    const ex = kent.dsnExtra ? kent.dsnExtra(data) : null;
     let job;
-    if (kind === 'svg') job = Promise.resolve(X.download(base + '.svg', X.exportSVG(rt.svg)));
-    else if (kind === 'png') job = X.exportPNG(rt.svg, m.w, m.h).then(function (b) { X.download(base + '.png', b); });
+    if ((kind === 'svg' || kind === 'png' || kind === 'pdf') && !svg) { ctl.toast('Pafta çıktısı için önce paftayı oluşturun ya da tasarım çizin.', 'error'); return; }
+    if (kind === 'svg') job = Promise.resolve(X.download(base + '.svg', X.exportSVG(svg)));
+    else if (kind === 'png') job = X.exportPNG(svg, m.w, m.h).then(function (b) { X.download(base + '.png', b); });
     else if (kind === 'pdf' && Math.max(m.w, m.h) * 1000 / k.scale > kent.PDF_MAX_MM) {
       ctl.toast('1:' + k.scale + ' ölçeğinde sayfa ' + Math.round(Math.max(m.w, m.h) * 1000 / k.scale) + ' mm olur; PDF en çok ' + kent.PDF_MAX_MM + ' mm olabilir. Alanı küçültün ya da ölçeği büyütün.', 'error');
       return;
     } else if (kind === 'pdf') {
       set({ busy: { title: 'PDF hazırlanıyor', msg: 'Vektör çizim dönüştürülüyor…', frac: 0.5 } });
-      job = new Promise(function (res) { setTimeout(res, 40); }).then(function () { return X.exportPDF(rt.svg, m.w, m.h, k.scale); }).then(function (b) { X.download(base + '_1-' + k.scale + '.pdf', b); });
-    } else if (kind === 'dxf') job = Promise.resolve(X.download(base + '.dxf', X.exportDXF(rt.data, { topo: topo })));
-    else if (kind === 'geojson') job = Promise.resolve(X.download(base + '.geojson', X.exportGeoJSON(rt.data, topo)));
+      job = new Promise(function (res) { setTimeout(res, 40); }).then(function () { return X.exportPDF(svg, m.w, m.h, k.scale); }).then(function (b) { X.download(base + '_1-' + k.scale + '.pdf', b); });
+    } else if (kind === 'dxf') job = Promise.resolve(X.download(base + '.dxf', X.exportDXF(data, { topo: topo, extra: ex && ex.dxf })));
+    else if (kind === 'geojson') job = Promise.resolve(X.download(base + '.geojson', X.exportGeoJSON(data, topo, ex && ex.geo)));
     else job = ensure3d().then(function (v) {
       if (!v) throw new Error('3B model hazırlanamadı');
       if (kind === 'obj') return X.download(base + '.obj', v.exportOBJ(), 'text/plain');

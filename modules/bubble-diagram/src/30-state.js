@@ -80,6 +80,7 @@
     if (App.collage && !project.collage) project = Object.assign({}, project, { collage: App.collage.defaults() });
     if (App.tpl && !project.tpl) project = Object.assign({}, project, { tpl: App.tpl.defaults() });
     if (App.colors && !project.colors) project = Object.assign({}, project, { colors: App.colors.defaults() });
+    if (App.kentDesign && !project.kent) project = Object.assign({}, project, { kent: App.kentDesign.defaults() });
     return {
       project: project,
       past: [], future: [],
@@ -108,7 +109,7 @@
   /* ---------------- reducer ---------------- */
   const HISTORY = 60;
   // geri al/ileri al: kat etüdü (study), arsa / imar (site) ve aday konumlar (cand) da projeyle birlikte geri alınır
-  function snap(project) { return { meta: project.meta, spaces: project.spaces, relations: project.relations, study: project.study, site: project.site, cand: project.cand, design: project.design, fiz: project.fiz, plan: project.plan, collage: project.collage, tpl: project.tpl, colors: project.colors }; }
+  function snap(project) { return { meta: project.meta, spaces: project.spaces, relations: project.relations, study: project.study, site: project.site, cand: project.cand, design: project.design, fiz: project.fiz, plan: project.plan, collage: project.collage, tpl: project.tpl, colors: project.colors, kent: project.kent }; }
   function withHistory(state, project) {
     const meta = project.meta.example ? Object.assign({}, project.meta, { example: false }) : project.meta;
     return Object.assign({}, state, {

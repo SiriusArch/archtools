@@ -20,6 +20,25 @@
   /* ---------------- skor kadranı ---------------- */
   ui.meterOpts.kent = function (state) {
     const k = kent.of(state), m = rt.metrics, d = rt.data;
+    // tasarım görünümünde (ya da tasarımda bina varken istatistik / simülasyon sekmelerinde) kadran tasarımı özetler
+    const KD = App.kentDesign, KU = ui.kentDsn;
+    if (KD && KU && (k.view === 'tasarim' || k.tab === 'istat' || k.tab === 'sim' || k.tab === 'tasarim')) {
+      const kp = KD.of(state.project), cur = KD.cur(kp);
+      if (cur.objs.length || k.view === 'tasarim') {
+        const s = KU.statsOf(state, cur), tg = kp.targets, chk = App.kentDsn.checkTargets(s, tg), bad = chk.filter((x) => !x.ok);
+        return {
+          label: 'Emsal / hedef', percent: s.gfa && tg.far ? Math.round(Math.min(1.5, s.far / tg.far) * 100) : null,
+          msg: cur.name + ' · ' + nf(s.buildings) + ' bina · ' + nf(s.gfa) + ' m² brüt · ' + nf(s.units) + ' daire',
+          chips: [
+            { label: 'Emsal', value: nf(s.far, 2), cls: 'dot' },
+            { label: 'TAKS', value: nf(s.scr, 2), cls: 'dot' },
+            { label: 'Kat', value: nf(s.floors, 1), cls: 'dot' },
+            { label: 'Yeşil', value: '%' + nf(s.green * 100), cls: 'dot' },
+          ],
+          issues: s.gfa ? bad.length : 0, issuesText: bad.map((x) => x.label).join(', '), onIssues: () => ctl().kentSet({ tab: 'istat' }),
+        };
+      }
+    }
     if (!d || !m) return { label: 'Taban alanı oranı', percent: null, msg: k.busy ? k.busy.msg : 'Haritadan bir alan seçip paftayı oluşturun', chips: [], issues: 0 };
     return {
       label: 'Taban alanı oranı', percent: Math.round(m.coverage * 100),
@@ -91,8 +110,14 @@
   /* ---------------- sol panel: Dışa aktar ---------------- */
   function aktarTab(state, k) {
     const c = ctl(), m = rt.data ? rt.data.meta : kent.dims(k);
-    const off = !k.has || !!k.busy;
+    const dsn = App.kentDesign ? App.kentDesign.cur(App.kentDesign.of(state.project)).objs.filter((o) => !o.hide).length : 0;
+    const off = (!k.has && !dsn) || !!k.busy;
     return [
+      App.kentDesign ? ui.section('Tasarım', h('div', { class: 'sec-box' },
+        h('div', { class: 'kent-exp' },
+          h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn, title: 'İstatistikler, hedefler, bina listesi, daire karması', onclick: () => c.kentStatsXlsx() }, h('b', {}, 'Excel'), h('span', {}, 'istatistik')),
+          h('button', { type: 'button', class: 'btn kent-exp-b', disabled: !dsn, title: 'Tasarım binaları: bina, kat ve kat kütleleri', onclick: () => c.kentIfc() }, h('b', {}, 'IFC'), h('span', {}, 'BIM · IFC4'))),
+        note(dsn ? 'Aşağıdaki pafta (SVG, PDF, PNG), DXF, GeoJSON ve 3B (OBJ, SketchUp, STL) çıktıları açık senaryonun tasarımını da içerir; yıkılan mevcut binalar çıkarılır.' : 'Tasarım sekmesinde nesne çizince burada Excel ve IFC çıktısı açılır.')), null, 'kexp-dsn') : null,
       ui.section('Dışa aktar', h('div', { class: 'sec-box' },
         ui.fld2('PDF ölçeği', h('select', { id: 'kent-scale', class: 'inp', value: String(k.scale), onchange: (e) => c.kentSet({ scale: Number(e.target.value) }) },
           kent.SCALES.map((s) => { const big = Math.max(m.w, m.h) * 1000 / s > kent.PDF_MAX_MM; return h('option', { key: s, value: String(s), disabled: big && s !== k.scale }, '1:' + s + (big ? ' — bu alan için sayfa çok büyük' : '')); })),
@@ -113,9 +138,13 @@
     const tabs = ui.tabsBar([
       { id: 'konum', label: 'Konum' },
       { id: 'gorunum', label: 'Görünüm' },
+      { id: 'tasarim', label: 'Tasarım' },
+      { id: 'istat', label: 'İstatistik' },
+      { id: 'sim', label: 'Simülasyon' },
       { id: 'aktar', label: 'Dışa aktar' },
-    ], k.tab, (id) => c.kentSet({ tab: id }));
-    const body = k.tab === 'gorunum' ? gorunumTab(state, k) : k.tab === 'aktar' ? aktarTab(state, k) : konumTab(state, k);
+    ], k.tab, (id) => { c.kentSet({ tab: id }); if ((id === 'tasarim' || id === 'istat') && k.view !== 'tasarim' && k.view !== 'model') c.kentView('tasarim'); });
+    const KU = ui.kentDsn;
+    const body = k.tab === 'gorunum' ? gorunumTab(state, k) : k.tab === 'aktar' ? aktarTab(state, k) : k.tab === 'tasarim' && KU ? KU.tasarimTab(state) : k.tab === 'istat' && KU ? KU.istatistikTab(state) : k.tab === 'sim' && KU ? KU.simTab(state) : konumTab(state, k);
     return ui.sideShell('sb-kent', 'Kent dokusu paneli', tabs, body);
   };
 
@@ -172,7 +201,7 @@
     if (k.busy) {
       overlay = ui.emptyCard(k.busy.title || 'Hazırlanıyor', k.busy.msg || '', [
         h('div', { class: 'kent-bar', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.round((k.busy.frac || 0) * 100) }, h('i', { style: { width: Math.round((k.busy.frac || 0) * 100) + '%' } }))], 'kent-busy');
-    } else if (!has && view !== 'map') {
+    } else if (!has && view !== 'map' && view !== 'tasarim' && !(view === 'model' && App.kentDesign && App.kentDesign.cur(App.kentDesign.of(state.project)).objs.length)) {
       overlay = ui.emptyCard('Önce bir alan seçin', 'Haritada konumu bulun, çerçeveyi arsanın üzerine getirin ve paftayı oluşturun.', [
         ui.btn('Haritaya dön', { icon: 'pin', cls: 'btn-primary', onclick: () => c.kentView('map') })]);
     }
@@ -182,12 +211,16 @@
         h('div', { class: 'kent-paper', ref: (el) => { rt.paperEl = el; c.kentApplyPZ(); }, html: rt.svg || '' })),
       h('div', { key: 'kv-model', class: cls('model'), ref: (el) => c.kentModelRef(el) }),
       h('div', { key: 'kv-ozet', class: cls('ozet') }, view === 'ozet' && has && rt.eng ? ozet(state, k) : null),
+      h('div', { key: 'kv-dsn', class: 'kent-view kent-dsn' + (view === 'tasarim' ? ' on' : ''), tabindex: '0', 'aria-label': 'Tasarım çizim alanı', ref: (el) => c.kentDsnRef(el) }),
+      view === 'tasarim' && ui.kentDsn ? h('div', { key: 'kv-dsn-ui', class: 'kd-ui' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
+      view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.legend(state)) : null,
       overlay);
 
     const m = has ? rt.data.meta : null;
     const hint = view === 'map' ? 'Çerçeveyi sürükleyerek taşıyın, köşelerinden boyutlandırın · Ölç ile uzunluk ve alan ölçün · “Paftayı oluştur” ile veriyi indirin'
       : view === 'plan' ? 'Tekerlek ile yakınlaştırın, sürükleyerek kaydırın · harita türü ve stil sol panelde'
-        : view === 'model' ? 'Sol tuş: döndür · sağ tuş: kaydır · tekerlek: yakınlaştır'
+        : view === 'model' ? 'Sol tuş: döndür · sağ tuş: kaydır · tekerlek: yakınlaştır · tasarım nesneleri ve simülasyon renkleri 3B\'de de görünür'
+          : view === 'tasarim' ? 'Proje sınırı, üretim zonu, bina, park, yol, otopark ve ağaç çizin · Tasarım, İstatistik ve Simülasyon sekmeleri sol panelde'
           : 'İklim, arazi ve yapılaşma özeti seçili alan için hesaplanır';
     return ui.boardPage(state, d, {
       label: 'Kent dokusu paftası',
@@ -195,10 +228,14 @@
       scale: m ? nf(rt.data.buildings.length) + ' bina · ' + m.w + '×' + m.h + ' m' : 'Alan seçilmedi',
       foot: h('p', { class: 'board-hint' }, hint),
       tools: [
-        { k: 'seg', label: 'Görünüm', value: view, options: [{ v: 'map', label: 'Harita' }, { v: 'plan', label: 'Pafta' }, { v: 'model', label: '3B' }, { v: 'ozet', label: 'Özet' }], onchange: (v) => c.kentView(v) },
+        { k: 'seg', label: 'Görünüm', value: view, options: [{ v: 'map', label: 'Harita' }, { v: 'plan', label: 'Pafta' }, { v: 'tasarim', label: 'Tasarım' }, { v: 'model', label: '3B' }, { v: 'ozet', label: 'Özet' }], onchange: (v) => c.kentView(v) },
         { k: 'sep' },
         { k: 'btn', label: has ? 'Yeniden oluştur' : 'Paftayı oluştur', icon: 'target', strong: true, onclick: () => c.kentGenerate(), disabled: !!k.busy, title: 'Çerçevedeki alanın verisini indir ve çiz' },
         view === 'plan' ? { k: 'icon', label: 'Sığdır', icon: 'expand', onclick: () => c.kentFit(), disabled: !has, title: 'Paftayı ekrana sığdır' } : null,
+        view === 'tasarim' ? { k: 'icon', label: 'Nesnelere sığdır', icon: 'expand', onclick: () => c.kentDsnFit('obj'), title: 'Nesnelere sığdır (F)' } : null,
+        view === 'tasarim' ? { k: 'icon', label: 'Bağlama sığdır', icon: 'fit', onclick: () => c.kentDsnFit('scene'), title: 'Bütün bağlam alanına sığdır' } : null,
+        view === 'tasarim' ? { k: 'icon', label: 'Bütün zonlarda üret', icon: 'spark', onclick: () => c.kentGenAll(), title: 'Bütün üretim zonlarında binaları yeniden üret' } : null,
+        view === 'tasarim' ? { k: 'icon', label: 'Kısayollar', icon: 'help', onclick: () => c.kentSet({ keys: !k.keys }), pressed: !!k.keys, title: 'Klavye kısayolları (?)' } : null,
         view === 'model' ? { k: 'btn', label: 'Aksonometrik', icon: 'cube', onclick: () => c.kentAxo(), disabled: !has, pressed: !!k.axo, title: 'Perspektif / aksonometrik' } : null,
         view === 'model' ? { k: 'icon', label: 'Görünümü sıfırla', icon: 'reset', onclick: () => c.kentReset3d(), disabled: !has, title: 'Kamerayı başlangıç konumuna al' } : null,
         view === 'model' ? { k: 'icon', label: 'Görüntü al', icon: 'copy', onclick: () => c.kentShot(), disabled: !has, title: '3B görünümü PNG olarak indir' } : null,

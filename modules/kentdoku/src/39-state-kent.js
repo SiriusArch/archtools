@@ -24,7 +24,16 @@
     q: '', results: null, searching: false,
     busy: null,            // { title, msg, frac }
     has: false,            // veri yüklendi mi
-    rev: 0                 // çalışma zamanı verisi değişince yeniden çizim tetikler
+    rev: 0,                // çalışma zamanı verisi değişince yeniden çizim tetikler
+    // ---- tasarım katmanı (85-ui-kent-dsn.js, 89-ctl-kent-dsn.js) ----
+    dtool: 'select',       // çizim aracı: select · pan · site · zone · bld · park · road · parking · tree · treeline · stat · demo
+    sel: [],               // seçili nesne kimlikleri (bağlam binası: 'ctx:<i>')
+    colorBy: 'func',       // binaları renklendir: func · floors · height · typ · lvl · none
+    labels: true, plans: true, snap: true, snapPx: 10, coords: false, keys: false,
+    noise: true,           // yol gürültü bantları
+    cmp: [], cmpBase: null, diff: false, // senaryo karşılaştırma
+    sim: { kind: 'shadow', season: 'ilkbahar', m: 3, d: 20, h: 12, h0: 8, h1: 18, step: 0.5, tz: null, run: 0 },
+    genMsg: null           // son üretimin raporu
   };
 
   const SIZES = [100, 150, 200, 250, 300, 500, 750, 1000, 1500, 2000, 3000];

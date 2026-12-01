@@ -54,10 +54,11 @@ export async function exportPDF(svgString, wM, hM, scale) {
 }
 
 /** AutoCAD R12 DXF. Birim metre. Binalar "kalınlık" (thickness) ile yükseklik taşır. */
-export function exportDXF(data, { withHeights = true, topo = null } = {}) {
+/** extra: tasarım katmanı { layers: [[ad, renk]], items: [{ layer, pts, closed, thickness, elev, width }], skip(b) → bağlam binası atlanır mı } */
+export function exportDXF(data, { withHeights = true, topo = null, extra = null } = {}) {
   const o = [];
   const p = (c, v) => o.push(c, v);
-  const layers = [['ZEMIN', 8], ['BINALAR', 7], ['YOLLAR', 9], ['YAYA_YOLLARI', 8], ['RAYLI_SISTEM', 6], ['SU', 5], ['YESIL', 3], ['TARIM', 2], ['DURAKLAR', 4], ['ESYUKSELTI', 30]];
+  const layers = [['ZEMIN', 8], ['BINALAR', 7], ['YOLLAR', 9], ['YAYA_YOLLARI', 8], ['RAYLI_SISTEM', 6], ['SU', 5], ['YESIL', 3], ['TARIM', 2], ['DURAKLAR', 4], ['ESYUKSELTI', 30]].concat(extra && extra.layers ? extra.layers : []);
   p(0, 'SECTION'); p(2, 'HEADER'); p(9, '$ACADVER'); p(1, 'AC1009'); p(0, 'ENDSEC');
   p(0, 'SECTION'); p(2, 'TABLES');
   p(0, 'TABLE'); p(2, 'LTYPE'); p(70, 1);
@@ -68,12 +69,13 @@ export function exportDXF(data, { withHeights = true, topo = null } = {}) {
   p(0, 'ENDTAB'); p(0, 'ENDSEC');
   p(0, 'SECTION'); p(2, 'ENTITIES');
   const f = n => (Math.round(n * 1000) / 1000).toString();
-  const poly = (layer, pts, closed, thickness, width) => {
+  const poly = (layer, pts, closed, thickness, width, elev) => {
     if (pts.length < 2) return;
     p(0, 'POLYLINE'); p(8, layer); p(66, 1); p(70, closed ? 1 : 0);
+    if (elev) { p(10, '0.0'); p(20, '0.0'); p(30, f(elev)); }
     if (thickness) p(39, f(thickness));
     if (width) { p(40, f(width)); p(41, f(width)); }
-    for (const q of pts) { p(0, 'VERTEX'); p(8, layer); p(10, f(q[0])); p(20, f(q[1])); p(30, '0.0'); }
+    for (const q of pts) { p(0, 'VERTEX'); p(8, layer); p(10, f(q[0])); p(20, f(q[1])); p(30, f(elev || 0)); }
     p(0, 'SEQEND'); p(8, layer);
   };
   const rings = (layer, mp, thickness) => {
@@ -88,7 +90,8 @@ export function exportDXF(data, { withHeights = true, topo = null } = {}) {
     const layer = r.subtype === 'rail' ? 'RAYLI_SISTEM' : PATH_CLASSES.has(r.cls) ? 'YAYA_YOLLARI' : 'YOLLAR';
     poly(layer, r.coords, false, 0, layer === 'YOLLAR' ? (ROAD_W[r.cls] || 4) : 0);
   }
-  for (const b of data.buildings) rings('BINALAR', b.mp, withHeights ? b.height : 0);
+  for (const b of data.buildings) if (!(extra && extra.skip && extra.skip(b))) rings('BINALAR', b.mp, withHeights ? b.height : 0);
+  if (extra && extra.items) for (const it of extra.items) poly(it.layer, it.pts, !!it.closed, it.thickness || 0, it.width || 0, it.elev || 0);
   for (const s of data.stops) { p(0, 'POINT'); p(8, 'DURAKLAR'); p(10, f(s.p[0])); p(20, f(s.p[1])); p(30, '0.0'); }
   if (topo && topo.contours) for (const lv of topo.contours.levels) for (const [a, b] of lv.segs) {
     p(0, 'LINE'); p(8, 'ESYUKSELTI'); p(10, f(a[0])); p(20, f(a[1])); p(30, f(lv.z)); p(11, f(b[0])); p(21, f(b[1])); p(31, f(lv.z));
@@ -98,13 +101,19 @@ export function exportDXF(data, { withHeights = true, topo = null } = {}) {
 }
 
 /** GeoJSON (WGS84). QGIS / ArcGIS için; her özellik "katman" alanı taşır. */
-export function exportGeoJSON(data, topo) {
+/** extra: tasarım özellikleri — { features: [{ kind: 'poly'|'line'|'point', pts|rings, props }], skip(b) } (yerel metre) */
+export function exportGeoJSON(data, topo, extra) {
   const { lat, lon } = data.meta, kx = 111320 * Math.cos(lat * Math.PI / 180), KY = 110574;
   const ll = p => [+(p[0] / kx + lon).toFixed(7), +(p[1] / KY + lat).toFixed(7)];
   const poly = (mp, props) => ({ type: 'Feature', properties: props, geometry: { type: 'MultiPolygon', coordinates: mp.map(pg => pg.map(r => r.map(ll))) } });
   const line = (c, props) => ({ type: 'Feature', properties: props, geometry: { type: 'LineString', coordinates: c.map(ll) } });
   const f = [];
-  for (const b of data.buildings) f.push(poly(b.mp, { katman: 'bina', yukseklik_m: b.height, yukseklik_tahmini: b.est, taban_alani_m2: Math.round(b.area), islev: b.subtype, ad: b.name }));
+  for (const b of data.buildings) if (!(extra && extra.skip && extra.skip(b))) f.push(poly(b.mp, { katman: 'bina', yukseklik_m: b.height, yukseklik_tahmini: b.est, taban_alani_m2: Math.round(b.area), islev: b.subtype, ad: b.name }));
+  if (extra && extra.features) for (const x of extra.features) {
+    if (x.kind === 'poly') f.push(poly([x.rings.map(r => r.concat([r[0]]))], x.props));
+    else if (x.kind === 'line') f.push(line(x.pts, x.props));
+    else f.push({ type: 'Feature', properties: x.props, geometry: { type: 'Point', coordinates: ll(x.pts[0]) } });
+  }
   for (const r of data.roads) f.push(line(r.coords, { katman: r.subtype === 'rail' ? 'rayli_sistem' : 'yol', sinif: r.cls, ad: r.name }));
   for (const g of data.green) f.push(poly(g.mp, { katman: 'yesil', tur: g.kind }));
   for (const g of data.water) f.push(poly(g.mp, { katman: 'su' }));
