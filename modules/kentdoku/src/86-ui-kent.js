@@ -37,7 +37,8 @@
   /* ---------------- sol panel: Konum ---------------- */
   function konumTab(state, k) {
     const c = ctl(), d = kent.dims(k);
-    const free = d.w !== k.size || d.h !== Math.round(k.size * k.ratio); // köşeden boyutlandırılmış
+    const poly = kent.polyOf(k); // serbest biçimli alan
+    const free = !!poly || d.w !== k.size || d.h !== Math.round(k.size * k.ratio); // köşeden boyutlandırılmış
     const res = k.results;
     return [
       ui.section('Konum', h('div', { class: 'sec-box' },
@@ -52,11 +53,13 @@
       ui.section('Alan', h('div', { class: 'sec-box' },
         // haritada köşeden boyutlandırılınca ölçü serbest olur: listede "Serbest" görünür, hazır seçime dönülebilir
         ui.fld2('Genişlik', h('select', { id: 'kent-size', class: 'inp', value: free ? 'free' : String(k.size), onchange: (e) => { if (e.target.value !== 'free') c.kentArea({ size: Number(e.target.value) }); } },
-          free ? h('option', { key: 'free', value: 'free' }, 'Serbest · ' + nf(d.w) + ' × ' + nf(d.h) + ' m') : null,
+          free ? h('option', { key: 'free', value: 'free' }, poly ? 'Serbest biçim · ' + poly.length + ' köşe' : 'Serbest · ' + nf(d.w) + ' × ' + nf(d.h) + ' m') : null,
           kent.SIZES.map((s) => h('option', { key: s, value: String(s) }, s + ' m')))),
         ui.fld2('Oran', ui.segmented({ label: 'Pafta oranı', wide: true, value: free ? null : k.ratio, options: kent.RATIOS, onchange: (v) => c.kentArea(free ? { size: Math.min(3000, Math.max(100, Math.round(d.w / 10) * 10)), ratio: v } : { ratio: v }) })),
         ui.fld2('Altlık', ui.segmented({ label: 'Harita altlığı', wide: true, value: k.base, options: [{ v: 'sokak', label: 'Sokak' }, { v: 'uydu', label: 'Uydu' }], onchange: (v) => c.kentBase(v) })),
-        note('Çizilecek alan: ' + nf(d.w) + ' × ' + nf(d.h) + ' m · ' + nf(d.w * d.h / 10000, 2) + ' ha. Haritada çerçeveyi sürükleyerek taşıyın, köşe ve kenarlarından boyutlandırın.'),
+        note(poly
+          ? 'Çizilecek alan: serbest biçim, ' + poly.length + ' köşe (dış kutu ' + nf(d.w) + ' × ' + nf(d.h) + ' m). Haritada köşeleri ayrı ayrı çekin, kenardaki + ile köşe ekleyin, köşeye çift tıklayarak silin. Veri dış kutu olarak indirilip alana göre kesilir.'
+          : 'Çizilecek alan: ' + nf(d.w) + ' × ' + nf(d.h) + ' m · ' + nf(d.w * d.h / 10000, 2) + ' ha. Haritada çerçeveyi sürükleyerek taşıyın, köşe ve kenarlarından boyutlandırın; serbest biçim (üçgen, asimetrik) için haritadaki kilidi açın.'),
         ui.btn(k.has ? 'Paftayı yeniden oluştur' : 'Paftayı oluştur', { icon: 'target', cls: 'btn-primary btn-wide', onclick: () => c.kentGenerate(), disabled: !!k.busy })), d.w + '×' + d.h, 'karea'),
     ];
   }

@@ -42,9 +42,21 @@
   ctl.kentArea = function (patch) {
     const k = Object.assign({}, get(), patch);
     const w = k.size, h = Math.round(k.size * k.ratio);
-    set(Object.assign({}, patch, { w: w, h: h }));
+    set(Object.assign({}, patch, { w: w, h: h, poly: null, lock: true })); // hazır ölçü seçimi dikdörtgene döner
     if (rt.map) rt.map.setFrame(w, h);
     if (App.kentFrame) App.kentFrame.sync();
+  };
+  // serbest biçimli alan: köşeler [[lat, lon], …]; merkez ve ölçü dış kutudan
+  ctl.kentPoly = function (pts) {
+    const b = kent.polyBox(pts);
+    set({ poly: pts.map((q) => [q[0], q[1]]), lat: b.lat, lon: b.lon, w: b.w, h: b.h });
+  };
+  // oran kilidi: kilit açılınca dikdörtgen köşeleri serbest çokgene dönüşür; kilitlenince dış kutuya (dikdörtgene) döner
+  ctl.kentLock = function (on) {
+    const k = get();
+    if (on) { set({ lock: true, poly: null }); return; }
+    const d = kent.dims(k), dLat = d.h / 2 / kent.KY, dLon = d.w / 2 / kent.kx(k.lat);
+    set({ lock: false, poly: [[k.lat + dLat, k.lon - dLon], [k.lat + dLat, k.lon + dLon], [k.lat - dLat, k.lon + dLon], [k.lat - dLat, k.lon - dLon]] });
   };
   // haritadaki çerçeveden (taşıma / boyutlandırma bitince): merkez ve serbest ölçü
   ctl.kentFrame = function (f) {
@@ -85,8 +97,20 @@
   function redraw(k) {
     if (!rt.data || !rt.eng) return;
     const cl = rt.site && rt.site.climate;
-    rt.svg = rt.eng.buildSVG(rt.data, { style: k.style, layers: k.layers, mode: k.mode, wind: cl ? cl.wind : null, windError: rt.site && !cl ? 'Rüzgar verisi alınamadı' : null, topo: rt.site && rt.site.terrain });
+    rt.svg = polySVG(rt.eng.buildSVG(rt.data, { style: k.style, layers: k.layers, mode: k.mode, wind: cl ? cl.wind : null, windError: rt.site && !cl ? 'Rüzgar verisi alınamadı' : null, topo: rt.site && rt.site.terrain }), rt.data.meta);
   }
+  /* serbest biçimli alan: motorun dikdörtgen kırpma yolunu ve zeminini çokgenle değiştir, çokgen sınırını çiz
+     (SVG, PNG, PDF aynı dizgiden üretildiği için hepsine geçer) */
+  function polySVG(svg, meta) {
+    if (!meta || !meta.poly || !svg) return svg;
+    const d = 'M' + meta.poly.map((q) => q[0].toFixed(2) + ' ' + (-q[1]).toFixed(2)).join('L') + 'Z';
+    const sw = (Math.max(meta.w, meta.h) / 600).toFixed(2);
+    return svg
+      .replace(/<clipPath id="kd-cerceve"><rect [^>]*\/><\/clipPath>/, '<clipPath id="kd-cerceve"><path d="' + d + '"/></clipPath>')
+      .replace(/<g id="zemin"><rect [^>]*?fill="([^"]*)"\/><\/g>/, '<g id="zemin"><path d="' + d + '" fill="$1"/></g>')
+      .replace(/<\/svg>\s*$/, '<path id="alan-siniri" d="' + d + '" fill="none" stroke="#17181B" stroke-width="' + sw + '" stroke-linejoin="round"/></svg>');
+  }
+  ctl.kentPolySVG = polySVG; // test için
   function change(patch, opts) {
     const k = Object.assign({}, get(), patch);
     redraw(k);
@@ -105,6 +129,7 @@
     // alanın merkezi: dinamik çerçevede çerçevenin merkezi; eski motorda harita merkezi
     const c = at || (rt.map && !(App.kentFrame && App.kentFrame.active()) ? rt.map.center() : { lat: k0.lat, lon: k0.lon });
     const d = kent.dims(k0);
+    const poly = kent.polyOf(k0); // serbest biçim: [[lat, lon], …] ya da null
     const seq = ++rt.seq;
     set({ busy: { title: 'Veri indiriliyor', msg: 'Hazırlanıyor…', frac: 0.02 }, lat: c.lat, lon: c.lon, results: null });
     ctl.kentEngine().then(function (m) {
@@ -112,8 +137,17 @@
         if (seq === rt.seq) set({ busy: { title: 'Veri indiriliyor', msg: a + ' / ' + n + ' veri parçası', frac: 0.05 + 0.9 * a / n } });
       }).then(function (data) {
         if (seq !== rt.seq) return;
+        // serbest biçimli alan: dış kutu indirildi, katmanlar çokgene kesilir; oranlar çokgen alanına göre düzeltilir
+        if (poly) {
+          const kx = kent.kx(c.lat);
+          data = App.kentClip.clipData(data, poly.map((q) => [(q[1] - c.lon) * kx, (q[0] - c.lat) * kent.KY]));
+        }
         rt.data = data; rt.site = null; rt.dirty3d = true;
         rt.metrics = m.Site.builtMetrics(data);
+        if (poly && data.meta.polyArea > 0) {
+          const f = data.meta.w * data.meta.h / data.meta.polyArea, mt = rt.metrics;
+          mt.coverage *= f; mt.far *= f; mt.green = Math.min(1, mt.green * f); mt.ha = data.meta.polyArea / 10000;
+        }
         rt.pz.touched = false;
         redraw(get());
         bump({ busy: null, has: true, view: 'plan' });

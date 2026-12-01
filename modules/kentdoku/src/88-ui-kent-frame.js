@@ -81,6 +81,11 @@
   function schedule() { if (!rafId) rafId = requestAnimationFrame(() => { rafId = 0; draw(); }); }
   function draw() {
     if (!M || !root || !root.isConnected) return;
+    lockUI();
+    const pm = !!(PG.live || kent.polyOf(get()));
+    root.classList.toggle('kp-mode', pm);
+    if (pm) { PG.draw(); R.draw(); return; }
+    PG.clear();
     const f = current(), b = bounds(f);
     const a = M.latLngToContainerPoint([b.n, b.w]), c = M.latLngToContainerPoint([b.s, b.e]);
     const x = Math.round(a.x), y = Math.round(a.y), w = Math.max(2, Math.round(c.x - a.x)), h = Math.max(2, Math.round(c.y - a.y));
@@ -92,18 +97,21 @@
     box.classList.toggle('kf-sm', w < 170 || h < 84);   // dar çerçevede ölçü çerçevenin altında
     box.classList.toggle('kf-xs', w < 64 || h < 64);    // çok küçükte kenar tutamaçları gizli
     box.classList.toggle('kf-live', !!drag);
+    R.draw();
+  }
+
+  function lockUI() {
     const lock = get().lock !== false;
     if (bLock.dataset.on !== String(lock)) {
       bLock.dataset.on = String(lock);
-      bLock.innerHTML = (lock ? ICON.lock : ICON.unlock) + '<span>' + (lock ? 'Oran kilitli' : 'Oran serbest') + '</span>';
+      bLock.innerHTML = (lock ? ICON.lock : ICON.unlock) + '<span>' + (lock ? 'Oran kilitli' : 'Serbest biçim') + '</span>';
       bLock.classList.toggle('on', lock);
       bLock.setAttribute('aria-pressed', String(lock));
-      const t = lock ? 'Oran kilitli: köşe ve kenarlar çerçevenin oranını korur (kare kare kalır). Kilidi açmak için tıklayın' : 'Oran serbest: köşe ve kenarlardan dikdörtgene çekilebilir. Kilitlemek için tıklayın';
+      const t = lock ? 'Oran kilitli: köşe ve kenarlar çerçevenin oranını korur (kare kare kalır). Kilidi açmak için tıklayın' : 'Serbest biçim: her köşe ayrı taşınır (üçgen, asimetrik dörtgen…); kenardaki + ile köşe eklenir, köşeye çift tıklayınca silinir. Dikdörtgene dönmek için tıklayın';
       bLock.title = t; bLock.setAttribute('aria-label', t);
       box.title = 'Sürükleyerek taşıyın · köşe ve kenarlardan boyutlandırın' + (lock ? ' (oran kilitli; Shift: serbest)' : ' (Shift: oranı koru)') + ' · Alt: merkezden';
     }
     box.setAttribute('aria-label', 'Çizilecek alan: ' + labA.textContent + ', ' + labB.textContent + '. Sürükleyerek taşıyın, köşelerden boyutlandırın, ok tuşlarıyla kaydırın.');
-    R.draw();
   }
 
   /* ---------------- çerçeve etkileşimi ---------------- */
@@ -198,12 +206,15 @@
     const v = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
     if (!v) return;
     e.preventDefault(); e.stopPropagation();
+    const poly = kent.polyOf(get());
+    if (poly) { const k = get(); ctl().kentPoly(poly.map((q) => [q[0] + v[1] * step / kent.KY, q[1] + v[0] * step / kent.kx(k.lat)])); return; }
     const f = current();
     ctl().kentFrame({ lat: f.lat + v[1] * step / kent.KY, lon: f.lon + v[0] * step / kent.kx(f.lat), w: f.w, h: f.h });
   }
   function bringHere() {
     if (!M) return;
-    const c = M.getCenter(), f = current();
+    const c = M.getCenter(), f = current(), poly = kent.polyOf(get());
+    if (poly) { const k = get(); ctl().kentPoly(poly.map((q) => [q[0] + c.lat - k.lat, q[1] + c.lng - k.lon])); schedule(); return; }
     // çerçeve ekrandan büyükse ekrana sığacak kadar küçültülmez; yalnızca taşınır
     ctl().kentFrame({ lat: c.lat, lon: c.lng, w: f.w, h: f.h });
     schedule();
@@ -383,6 +394,144 @@
     }
   };
 
+  /* ==========================================================================
+     Serbest biçimli alan (kilit açık): her köşe ayrı taşınır, kenar ortasındaki + köşe ekler,
+     köşeye çift tıklama / çift dokunma köşeyi siler (en az 3, en çok 8 köşe). Kendini kesen biçim,
+     3000 m'yi aşan dış kutu ya da 1000 m²'den küçük alan kabul edilmez (son geçerli biçimde kalır).
+     ========================================================================== */
+  const PG = {
+    live: null, drag: null, tap: null,
+    svg: null, mask: null, ring: null, dark: null, line: null, fill: null, gH: null, lab: null, labA: null, labB: null,
+    pts: function () { return PG.live || kent.polyOf(get()); },
+    local: function (pts) { // köşeler → yerel metre (ölçü için)
+      const lat0 = pts.reduce((t, q) => t + q[0], 0) / pts.length, kx = kent.kx(lat0), lon0 = pts[0][1];
+      return pts.map((q) => [(q[1] - lon0) * kx, (q[0] - lat0) * kent.KY]);
+    },
+    valid: function (pts) {
+      if (pts.length < kent.POLY_MIN) return false;
+      const b = kent.polyBox(pts);
+      if (b.w > kent.FRAME_MAX || b.h > kent.FRAME_MAX) return false;
+      const L = PG.local(pts);
+      if (App.kentClip.area(L) < 1000) return false;
+      const n = L.length, X = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        if (j === i + 1 || (i === 0 && j === n - 1)) continue; // komşu kenarlar
+        const a = L[i], b2 = L[(i + 1) % n], c = L[j], d = L[(j + 1) % n];
+        if (X(a, b2, c) * X(a, b2, d) < 0 && X(c, d, a) * X(c, d, b2) < 0) return false; // kendini kesiyor
+      }
+      return true;
+    },
+    build: function (parent) {
+      PG.svg = svg('svg', { class: 'kp', 'aria-hidden': 'false' }, parent);
+      PG.mask = svg('path', { class: 'kp-mask', 'fill-rule': 'evenodd' }, PG.svg);
+      PG.ring = svg('path', { class: 'kp-ring' }, PG.svg);
+      PG.dark = svg('path', { class: 'kp-dark' }, PG.svg);
+      PG.line = svg('path', { class: 'kp-line' }, PG.svg);
+      PG.fill = svg('path', { class: 'kp-fill', tabindex: '0', role: 'group' }, PG.svg);
+      PG.gH = svg('g', null, PG.svg);
+      PG.fill.addEventListener('pointerdown', PG.downMove);
+      PG.fill.addEventListener('keydown', keyMove);
+      shield(PG.svg);
+      PG.lab = el('div', 'kf-lab kp-lab', parent);
+      PG.labA = el('b', '', PG.lab); PG.labB = el('span', '', PG.lab);
+    },
+    clear: function () {
+      if (!PG.svg) return;
+      PG.svg.style.display = 'none'; PG.lab.style.display = 'none';
+    },
+    draw: function () {
+      const pts = PG.pts();
+      if (!pts) { PG.clear(); return; }
+      PG.svg.style.display = ''; PG.lab.style.display = '';
+      const P = pts.map((q) => M.latLngToContainerPoint([q[0], q[1]]));
+      const sz = M.getSize(), d = 'M' + P.map((p) => p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('L') + 'Z';
+      PG.mask.setAttribute('d', 'M-4000 -4000H' + (sz.x + 4000) + 'V' + (sz.y + 4000) + 'H-4000Z' + d);
+      [PG.ring, PG.dark, PG.line, PG.fill].forEach((e) => e.setAttribute('d', d));
+      while (PG.gH.firstChild) PG.gH.removeChild(PG.gH.firstChild);
+      const n = P.length;
+      // kenar ortası: köşe ekle
+      if (n < kent.POLY_MAX) for (let i = 0; i < n; i++) {
+        const a = P[i], b = P[(i + 1) % n];
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 48) continue;
+        const g = svg('g', { class: 'kp-m', transform: 'translate(' + ((a.x + b.x) / 2).toFixed(1) + ' ' + ((a.y + b.y) / 2).toFixed(1) + ')', 'data-i': i }, PG.gH);
+        svg('circle', { r: 9, class: 'kp-hit' }, g); svg('circle', { r: 6 }, g); svg('path', { d: 'M-3 0H3M0 -3V3' }, g);
+        g.addEventListener('pointerdown', PG.downAdd);
+      }
+      P.forEach((p, i) => {
+        const g = svg('g', { class: 'kp-v' + (n > kent.POLY_MIN ? ' del' : ''), transform: 'translate(' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + ')', 'data-i': i }, PG.gH);
+        svg('circle', { r: 16, class: 'kp-hit' }, g); svg('circle', { r: 8 }, g);
+        g.addEventListener('pointerdown', PG.downVertex);
+      });
+      // ölçü: alan, köşe sayısı, çevre (ağırlık merkezinde)
+      const L = PG.local(pts), A = App.kentClip.area(L);
+      let per = 0; for (let i = 0; i < n; i++) per += Math.hypot(L[(i + 1) % n][0] - L[i][0], L[(i + 1) % n][1] - L[i][1]);
+      let cx = 0, cy = 0, s6 = 0;
+      for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], c = a.x * b.y - b.x * a.y; cx += (a.x + b.x) * c; cy += (a.y + b.y) * c; s6 += c; }
+      if (Math.abs(s6) > 1e-6) { cx /= 3 * s6; cy /= 3 * s6; } else { cx = P[0].x; cy = P[0].y; }
+      PG.lab.style.transform = 'translate(' + Math.round(cx) + 'px,' + Math.round(cy) + 'px) translate(-50%,-50%)';
+      PG.labA.textContent = A >= 10000 ? nf(A) + ' m² · ' + nf(A / 10000, 2) + ' ha' : nf(A) + ' m²';
+      PG.labB.textContent = n + ' köşe · çevre ' + (per >= 1000 ? nf(per / 1000, 2) + ' km' : nf(per) + ' m');
+      PG.fill.setAttribute('aria-label', 'Serbest biçimli alan: ' + PG.labA.textContent + ', ' + PG.labB.textContent + '. Sürükleyerek taşıyın, köşeleri ayrı ayrı çekin, ok tuşlarıyla kaydırın.');
+      PG.lab.classList.toggle('kf-live', !!PG.drag);
+    },
+    start: function (e, kind, i, pts) {
+      if (R.on || (e.button !== undefined && e.button !== 0)) return false;
+      e.preventDefault(); e.stopPropagation();
+      PG.drag = { kind: kind, i: i, id: e.pointerId, p0: pt(e), pts0: pts.map((q) => q.slice()), P0: pts.map((q) => M.latLngToContainerPoint([q[0], q[1]])), moved: kind === 'add' };
+      PG.live = pts.map((q) => q.slice());
+      window.addEventListener('pointermove', PG.move);
+      window.addEventListener('pointerup', PG.up);
+      window.addEventListener('pointercancel', PG.up);
+      root.classList.add('kf-dragging');
+      return true;
+    },
+    downMove: function (e) { const pts = kent.polyOf(get()); if (pts) PG.start(e, 'move', -1, pts); },
+    downVertex: function (e) { const pts = kent.polyOf(get()); if (pts) PG.start(e, 'vertex', +e.currentTarget.getAttribute('data-i'), pts); },
+    downAdd: function (e) {
+      const pts = kent.polyOf(get()), i = +e.currentTarget.getAttribute('data-i');
+      if (!pts || pts.length >= kent.POLY_MAX) return;
+      const a = pts[i], b = pts[(i + 1) % pts.length], nxt = pts.slice();
+      nxt.splice(i + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+      if (PG.start(e, 'add', i + 1, nxt)) PG.drag.kind = 'vertex';
+    },
+    move: function (e) {
+      const d = PG.drag;
+      if (!d || e.pointerId !== d.id) return;
+      const p = pt(e), dx = p.x - d.p0.x, dy = p.y - d.p0.y;
+      if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      d.moved = true;
+      let nxt;
+      if (d.kind === 'move') nxt = d.P0.map((q) => { const ll = M.containerPointToLatLng([q.x + dx, q.y + dy]); return [ll.lat, ll.lng]; });
+      else { const ll = M.containerPointToLatLng([p.x, p.y]); nxt = d.pts0.map((q) => q.slice()); nxt[d.i] = [ll.lat, ll.lng]; }
+      if (d.kind === 'move' || PG.valid(nxt)) PG.live = nxt; // geçersizse son geçerli biçimde kalır
+      root.classList.toggle('kp-bad', d.kind !== 'move' && PG.live !== nxt);
+      schedule();
+    },
+    up: function (e) {
+      const d = PG.drag;
+      if (!d || e.pointerId !== d.id) return;
+      window.removeEventListener('pointermove', PG.move);
+      window.removeEventListener('pointerup', PG.up);
+      window.removeEventListener('pointercancel', PG.up);
+      root.classList.remove('kf-dragging', 'kp-bad');
+      const live = PG.live;
+      PG.drag = null; PG.live = null;
+      if (d.moved && live) { ctl().kentPoly(live); return; }
+      // köşeye çift tıklama / çift dokunma: köşeyi sil
+      if (d.kind === 'vertex' && e.type === 'pointerup') {
+        const now = Date.now(), t = PG.tap;
+        PG.tap = { i: d.i, at: now };
+        if (t && t.i === d.i && now - t.at < 380) {
+          PG.tap = null;
+          const pts = kent.polyOf(get());
+          if (pts && pts.length > kent.POLY_MIN) { const nxt = pts.slice(); nxt.splice(d.i, 1); if (PG.valid(nxt)) ctl().kentPoly(nxt); }
+          return;
+        }
+      }
+      schedule();
+    }
+  };
+
   /* ---------------- katmanın kurulumu ---------------- */
   function build(container) {
     root = el('div', 'kf');
@@ -406,6 +555,8 @@
     box.addEventListener('keydown', keyMove);
     shield(box);
 
+    PG.build(root); // serbest biçimli alan
+
     // cetvel çizimi
     R.svg = svg('svg', { class: 'km', 'aria-hidden': 'true' }, root);
     R.gFill = svg('g', null, R.svg); R.gLine = svg('g', null, R.svg); R.gRub = svg('g', null, R.svg);
@@ -420,7 +571,7 @@
     bHere.addEventListener('click', bringHere);
     bLock = el('button', 'kf-t kf-lock', tools);
     bLock.type = 'button';
-    bLock.addEventListener('click', () => ctl().kentSet({ lock: get().lock === false }));
+    bLock.addEventListener('click', () => { ctl().kentLock(get().lock === false); schedule(); });
     bRuler = el('button', 'kf-t', tools);
     bRuler.type = 'button'; bRuler.innerHTML = ICON.ruler + '<span>Ölç</span>'; bRuler.title = 'Cetvel: uzunluk ve alan ölç';
     bRuler.setAttribute('aria-label', 'Cetvel: uzunluk ve alan ölç'); bRuler.setAttribute('aria-pressed', 'false');

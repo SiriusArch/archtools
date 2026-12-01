@@ -180,3 +180,28 @@
 }
 @media (hover: none) { .kf-h:hover { transform: translate(-50%, -50%); } }
 @media (prefers-reduced-motion: reduce) { .kf-box, .km, .kf-h, .kf-t { transition: none; } }
+
+/* serbest biçimli alan (kilit açık): çokgen, köşe ve + tutamaçları */
+.kp-mode .kf-box { display: none; }
+.kp { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.kp-mask { fill: rgba(18, 19, 24, .2); }
+.kp-ring { fill: none; stroke: rgba(255, 255, 255, .5); stroke-width: 12; stroke-linejoin: round; }
+.kp-dark { fill: none; stroke: rgba(23, 24, 27, .55); stroke-width: 3.6; stroke-linejoin: round; }
+.kp-line { fill: none; stroke: rgba(255, 255, 255, .97); stroke-width: 1.8; stroke-linejoin: round; }
+.kp-fill { fill: rgba(255, 255, 255, .05); stroke: none; pointer-events: all; cursor: move; touch-action: none; outline: none; }
+.kp-fill:focus-visible { fill: rgba(255, 255, 255, .14); }
+.kp-hit { fill: transparent; stroke: none; }
+.kp-v, .kp-m { pointer-events: all; touch-action: none; }
+.kp-v { cursor: move; }
+.kp-v circle:not(.kp-hit) { fill: #fff; stroke: #17181B; stroke-width: 2; filter: drop-shadow(0 2px 4px rgba(18, 19, 24, .3)); transition: r .12s ease; }
+.kp-v:hover circle:not(.kp-hit) { r: 9.5; }
+.kp-m { cursor: copy; }
+.kp-m circle:not(.kp-hit) { fill: rgba(255, 255, 255, .86); stroke: #17181B; stroke-width: 1.4; }
+.kp-m path { stroke: #17181B; stroke-width: 1.6; stroke-linecap: round; fill: none; }
+.kp-m:hover circle:not(.kp-hit) { fill: #fff; }
+.kp-bad .kp-line { stroke: #F3B3A6; }
+.kp-lab { left: 0; top: 0; }
+.kp-mode .kp-lab { display: grid; }
+.km-on .kp-fill, .km-on .kp-v, .km-on .kp-m { pointer-events: none; }
+.km-on .kp-v, .km-on .kp-m, .km-on .kp-lab { display: none; }
+@media (hover: none) { .kp-v:hover circle:not(.kp-hit) { r: 8; } }

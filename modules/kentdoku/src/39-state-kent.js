@@ -14,6 +14,7 @@
     lat: 41.0256, lon: 28.9741, name: '',
     size: 750, ratio: 1,   // hazır genişlik (m) ve yükseklik/genişlik oranı (sol panel seçimi)
     w: 0, h: 0,            // çerçevenin serbest ölçüsü (m); 0 → size/ratio'dan türetilir. Haritada köşeden boyutlandırınca yazılır
+    poly: null,            // serbest biçimli alan köşeleri [[lat, lon], …] (kilit açıkken); lat/lon/w/h bunun dış kutusudur
     lock: true,            // oran kilidi: kilitliyken tutamaçlar çerçevenin oranını (kareyse kareyi) korur; açıkken serbest boyutlandırılır
     base: 'sokak',         // altlık: sokak · uydu
     style: 'arch', mode: 'plan',
@@ -52,6 +53,15 @@
     of: function (state) { const k = state.ui.kent; return k ? k : K0; },
     dims: function (k) { return k.w > 0 && k.h > 0 ? { w: Math.round(k.w), h: Math.round(k.h) } : { w: k.size, h: Math.round(k.size * k.ratio) }; },
     FRAME_MIN: 50, FRAME_MAX: 3000, // çerçeve kenarı sınırları (m)
+    POLY_MIN: 3, POLY_MAX: 8, // serbest biçim köşe sayısı
+    polyOf: function (k) { return k.lock === false && k.poly && k.poly.length >= 3 ? k.poly : null; },
+    // köşelerin dış kutusu: merkez ve metre ölçüsü (indirilecek dikdörtgen); yukarı yuvarlanır ki çokgen kutunun içinde kalsın
+    polyBox: function (pts) {
+      let n = -90, s = 90, e = -180, w = 180;
+      pts.forEach((q) => { n = Math.max(n, q[0]); s = Math.min(s, q[0]); e = Math.max(e, q[1]); w = Math.min(w, q[1]); });
+      const lat = (n + s) / 2;
+      return { lat: lat, lon: (e + w) / 2, w: Math.ceil((e - w) * 111320 * Math.cos(lat * Math.PI / 180)) + 1, h: Math.ceil((n - s) * 110574) + 1 };
+    },
     // metre ↔ derece (veri motoruyla aynı yaklaşım: data.js loadArea)
     KY: 110574,
     kx: function (lat) { return 111320 * Math.cos(lat * Math.PI / 180); },

@@ -171,8 +171,10 @@ export function build(data, styleKey) {
   size = Math.max(w, h);
   scene.background = null;
 
-  const ground = new THREE.Mesh(new THREE.BoxGeometry(w, 3, h), new THREE.MeshStandardMaterial({ color: st.bg, roughness: 1 }));
-  ground.position.y = -1.5; ground.name = 'Zemin'; ground.receiveShadow = true;
+  // serbest biçimli alan (meta.poly, yerel metre): zemin çokgen olarak yükseltilir; yoksa dikdörtgen kutu
+  const polyGround = data.meta.poly && mesh(extrude([[data.meta.poly.concat([data.meta.poly[0]])]], 3), st.bg, 'Zemin');
+  const ground = polyGround || new THREE.Mesh(new THREE.BoxGeometry(w, 3, h), new THREE.MeshStandardMaterial({ color: st.bg, roughness: 1 }));
+  ground.position.y = polyGround ? -3 : -1.5; ground.name = 'Zemin'; ground.receiveShadow = true;
   model.add(ground);
 
   const add = m => m && model.add(m);

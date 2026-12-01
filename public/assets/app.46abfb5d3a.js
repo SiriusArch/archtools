@@ -1,5 +1,5 @@
 window.App = window.App || {};
-window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.HCRHL4XI.js"}};
+window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"kent":{"engine":"/assets/kent/engine.HPL4JZIH.js"}};
 /* ==========================================================================
    00-core.js — ortak yardımcılar, mini sanal-DOM (h/patch), store
    Tüm modüller window.App altında toplanır; mantık katmanları (lib/*) arayüzden
@@ -7200,6 +7200,149 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 })();
 
 /* ==========================================================================
+   38-lib-kent-clip.js — serbest biçimli alan için geometri (App.kentClip)
+   --------------------------------------------------------------------------
+   Veri motoru dikdörtgen indirir; kullanıcı çerçeveyi serbest çokgene (3–8 köşe) çevirdiyse
+   alan çokgenin dış kutusu olarak indirilir ve tüm katmanlar burada çokgene kesilir:
+     • alanlar (bina, bina parçası, yeşil, su, arazi kullanımı): Sutherland–Hodgman; içbükey çokgen
+       kulak kırpma ile üçgenlere ayrılır, her parça ayrı kesilir (parçalar komşudur, dolguda dikiş görünmez)
+     • çizgiler (yol, raylı, su çizgisi): kenar kesişimlerinden bölünür, ortası içeride kalan parçalar tutulur
+     • noktalar (durak): içeride kalanlar
+   Koordinatlar motorun yerel metre düzlemidir (x doğu, y kuzey, merkez 0,0). Saf mantık, arayüzden bağımsız.
+   ========================================================================== */
+(function () {
+  const App = window.App;
+
+  function signedArea(p) { let a = 0; for (let i = 0, n = p.length; i < n; i++) { const q = p[i], r = p[(i + 1) % n]; a += q[0] * r[1] - r[0] * q[1]; } return a / 2; }
+  function area(p) { return Math.abs(signedArea(p)); }
+  function open(ring) { const n = ring.length; return n > 1 && ring[0][0] === ring[n - 1][0] && ring[0][1] === ring[n - 1][1] ? ring.slice(0, -1) : ring.slice(); }
+  function close(ring) { return ring.length ? ring.concat([ring[0].slice()]) : ring; }
+  function ccw(p) { return signedArea(p) < 0 ? p.slice().reverse() : p.slice(); }
+  function inside(pt, poly) {
+    let c = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const a = poly[i], b = poly[j];
+      if ((a[1] > pt[1]) !== (b[1] > pt[1]) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+    }
+    return c;
+  }
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  function convex(p) { // p: saat yönü tersine
+    for (let i = 0, n = p.length; i < n; i++) if (cross(p[i], p[(i + 1) % n], p[(i + 2) % n]) < -1e-9) return false;
+    return true;
+  }
+  // kulak kırpma (≤ 8 köşe için yeterli); p saat yönü tersine
+  function triangulate(p) {
+    const idx = p.map((_, i) => i), out = [];
+    let guard = 0;
+    while (idx.length > 3 && guard++ < 200) {
+      let cut = false;
+      for (let k = 0; k < idx.length; k++) {
+        const i0 = idx[(k + idx.length - 1) % idx.length], i1 = idx[k], i2 = idx[(k + 1) % idx.length];
+        const a = p[i0], b = p[i1], c = p[i2];
+        if (cross(a, b, c) <= 1e-9) continue; // içbükey köşe kulak olamaz
+        let ok = true;
+        for (const j of idx) { if (j === i0 || j === i1 || j === i2) continue; if (inside(p[j], [a, b, c])) { ok = false; break; } }
+        if (!ok) continue;
+        out.push([a, b, c]); idx.splice(k, 1); cut = true; break;
+      }
+      if (!cut) break;
+    }
+    if (idx.length === 3) out.push(idx.map((i) => p[i]));
+    return out;
+  }
+  function parts(poly) { const p = ccw(poly); return convex(p) ? [p] : triangulate(p); }
+
+  // Sutherland–Hodgman: halkayı dışbükey (saat yönü tersine) parçaya kes
+  function clipRing(ring, cv) {
+    let out = open(ring);
+    for (let i = 0, n = cv.length; i < n && out.length; i++) {
+      const A = cv[i], B = cv[(i + 1) % n], inp = out;
+      out = [];
+      const ins = (P) => cross(A, B, P) >= 0;
+      const hit = (P, Q) => {
+        const d1 = cross(A, B, P), d2 = cross(A, B, Q), t = d1 / (d1 - d2);
+        return [P[0] + (Q[0] - P[0]) * t, P[1] + (Q[1] - P[1]) * t];
+      };
+      for (let k = 0; k < inp.length; k++) {
+        const P = inp[k], Q = inp[(k + 1) % inp.length], pi = ins(P), qi = ins(Q);
+        if (pi && qi) out.push(Q);
+        else if (pi && !qi) out.push(hit(P, Q));
+        else if (!pi && qi) { out.push(hit(P, Q)); out.push(Q); }
+      }
+    }
+    return out.map((q) => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]);
+  }
+  // çoklu çokgen (motor biçimi: [[dış halka, delik…], …], halkalar kapalı)
+  function clipMP(mp, cps) {
+    const res = [];
+    for (const poly of mp) {
+      for (const cv of cps) {
+        const outer = clipRing(poly[0], cv);
+        if (outer.length < 3 || area(outer) < 0.25) continue;
+        const rings = [close(outer)];
+        for (let h = 1; h < poly.length; h++) { const hole = clipRing(poly[h], cv); if (hole.length >= 3 && area(hole) >= 0.25) rings.push(close(hole)); }
+        res.push(rings);
+      }
+    }
+    return res;
+  }
+  function mpArea(mp) { let s = 0; for (const poly of mp) poly.forEach((r, i) => { s += (i ? -1 : 1) * area(open(r)); }); return s; }
+
+  // çizgi kesme: her kenar çokgen kenarlarıyla kesişim noktalarından bölünür
+  function segHit(P, Q, A, B) {
+    const r = [Q[0] - P[0], Q[1] - P[1]], s = [B[0] - A[0], B[1] - A[1]], den = r[0] * s[1] - r[1] * s[0];
+    if (Math.abs(den) < 1e-12) return null;
+    const t = ((A[0] - P[0]) * s[1] - (A[1] - P[1]) * s[0]) / den, u = ((A[0] - P[0]) * r[1] - (A[1] - P[1]) * r[0]) / den;
+    return t > 1e-9 && t < 1 - 1e-9 && u >= 0 && u <= 1 ? t : null;
+  }
+  function clipLine(coords, poly) {
+    const lines = [];
+    let cur = null;
+    for (let i = 1; i < coords.length; i++) {
+      const P = coords[i - 1], Q = coords[i], ts = [0, 1];
+      for (let k = 0; k < poly.length; k++) { const t = segHit(P, Q, poly[k], poly[(k + 1) % poly.length]); if (t !== null) ts.push(t); }
+      ts.sort((a, b) => a - b);
+      for (let k = 1; k < ts.length; k++) {
+        const t0 = ts[k - 1], t1 = ts[k];
+        if (t1 - t0 < 1e-9) continue;
+        const at = (t) => [Math.round((P[0] + (Q[0] - P[0]) * t) * 100) / 100, Math.round((P[1] + (Q[1] - P[1]) * t) * 100) / 100];
+        const mid = at((t0 + t1) / 2);
+        if (inside(mid, poly)) {
+          const a = at(t0), b = at(t1);
+          if (!cur) { cur = [a]; lines.push(cur); }
+          cur.push(b);
+        } else cur = null;
+      }
+    }
+    return lines.filter((l) => l.length >= 2);
+  }
+
+  /* veri motorunun çıktısını çokgene kes. poly: yerel metre köşeleri [[x,y],…] (kapalı değil) */
+  function clipData(data, poly) {
+    const P = ccw(poly), cps = parts(P), A = area(P);
+    const polys = (list) => list.map((f) => { const mp = clipMP(f.mp, cps); return mp.length ? Object.assign({}, f, { mp: mp }) : null; }).filter(Boolean);
+    const buildings = data.buildings.map((b) => {
+      const mp = clipMP(b.mp, cps);
+      if (!mp.length) return null;
+      const a = mpArea(mp);
+      return a < 1 ? null : Object.assign({}, b, { mp: mp, area: a });
+    }).filter(Boolean);
+    const lines = (list) => { const out = []; list.forEach((r) => clipLine(r.coords, P).forEach((c) => out.push(Object.assign({}, r, { coords: c })))); return out; };
+    return Object.assign({}, data, {
+      meta: Object.assign({}, data.meta, { poly: P.map((q) => [Math.round(q[0] * 100) / 100, Math.round(q[1] * 100) / 100]), polyArea: A }),
+      buildings: buildings,
+      parts: polys(data.parts || []),
+      green: polys(data.green || []), water: polys(data.water || []), landuse: polys(data.landuse || []),
+      roads: lines(data.roads || []), waterLines: lines(data.waterLines || []),
+      stops: (data.stops || []).filter((s) => !s.p || inside(s.p, P))
+    });
+  }
+
+  App.kentClip = { clipData: clipData, inside: inside, area: area, signedArea: signedArea, triangulate: triangulate, convex: convex, ccw: ccw, clipLine: clipLine, clipMP: clipMP };
+})();
+
+/* ==========================================================================
    38-lib-mass.js — Mekân Etüdü: kütle belgesi (izometrik görünüm ve süreç afişi için)
    Etüt verisi (mekânlar + ek öğeler + adımlar) çizim kütüphanesinin beklediği düz bir belgeye çevrilir:
      doc = { title, site{w,d}, siteOn, ctx[{id,x,y,w,d,h}], steps[{id,title,sub,desc,els[]}], cur }
@@ -9738,6 +9881,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     lat: 41.0256, lon: 28.9741, name: '',
     size: 750, ratio: 1,   // hazır genişlik (m) ve yükseklik/genişlik oranı (sol panel seçimi)
     w: 0, h: 0,            // çerçevenin serbest ölçüsü (m); 0 → size/ratio'dan türetilir. Haritada köşeden boyutlandırınca yazılır
+    poly: null,            // serbest biçimli alan köşeleri [[lat, lon], …] (kilit açıkken); lat/lon/w/h bunun dış kutusudur
     lock: true,            // oran kilidi: kilitliyken tutamaçlar çerçevenin oranını (kareyse kareyi) korur; açıkken serbest boyutlandırılır
     base: 'sokak',         // altlık: sokak · uydu
     style: 'arch', mode: 'plan',
@@ -9776,6 +9920,15 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     of: function (state) { const k = state.ui.kent; return k ? k : K0; },
     dims: function (k) { return k.w > 0 && k.h > 0 ? { w: Math.round(k.w), h: Math.round(k.h) } : { w: k.size, h: Math.round(k.size * k.ratio) }; },
     FRAME_MIN: 50, FRAME_MAX: 3000, // çerçeve kenarı sınırları (m)
+    POLY_MIN: 3, POLY_MAX: 8, // serbest biçim köşe sayısı
+    polyOf: function (k) { return k.lock === false && k.poly && k.poly.length >= 3 ? k.poly : null; },
+    // köşelerin dış kutusu: merkez ve metre ölçüsü (indirilecek dikdörtgen); yukarı yuvarlanır ki çokgen kutunun içinde kalsın
+    polyBox: function (pts) {
+      let n = -90, s = 90, e = -180, w = 180;
+      pts.forEach((q) => { n = Math.max(n, q[0]); s = Math.min(s, q[0]); e = Math.max(e, q[1]); w = Math.min(w, q[1]); });
+      const lat = (n + s) / 2;
+      return { lat: lat, lon: (e + w) / 2, w: Math.ceil((e - w) * 111320 * Math.cos(lat * Math.PI / 180)) + 1, h: Math.ceil((n - s) * 110574) + 1 };
+    },
     // metre ↔ derece (veri motoruyla aynı yaklaşım: data.js loadArea)
     KY: 110574,
     kx: function (lat) { return 111320 * Math.cos(lat * Math.PI / 180); },
@@ -16272,7 +16425,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   /* ---------------- sol panel: Konum ---------------- */
   function konumTab(state, k) {
     const c = ctl(), d = kent.dims(k);
-    const free = d.w !== k.size || d.h !== Math.round(k.size * k.ratio); // köşeden boyutlandırılmış
+    const poly = kent.polyOf(k); // serbest biçimli alan
+    const free = !!poly || d.w !== k.size || d.h !== Math.round(k.size * k.ratio); // köşeden boyutlandırılmış
     const res = k.results;
     return [
       ui.section('Konum', h('div', { class: 'sec-box' },
@@ -16287,11 +16441,13 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       ui.section('Alan', h('div', { class: 'sec-box' },
         // haritada köşeden boyutlandırılınca ölçü serbest olur: listede "Serbest" görünür, hazır seçime dönülebilir
         ui.fld2('Genişlik', h('select', { id: 'kent-size', class: 'inp', value: free ? 'free' : String(k.size), onchange: (e) => { if (e.target.value !== 'free') c.kentArea({ size: Number(e.target.value) }); } },
-          free ? h('option', { key: 'free', value: 'free' }, 'Serbest · ' + nf(d.w) + ' × ' + nf(d.h) + ' m') : null,
+          free ? h('option', { key: 'free', value: 'free' }, poly ? 'Serbest biçim · ' + poly.length + ' köşe' : 'Serbest · ' + nf(d.w) + ' × ' + nf(d.h) + ' m') : null,
           kent.SIZES.map((s) => h('option', { key: s, value: String(s) }, s + ' m')))),
         ui.fld2('Oran', ui.segmented({ label: 'Pafta oranı', wide: true, value: free ? null : k.ratio, options: kent.RATIOS, onchange: (v) => c.kentArea(free ? { size: Math.min(3000, Math.max(100, Math.round(d.w / 10) * 10)), ratio: v } : { ratio: v }) })),
         ui.fld2('Altlık', ui.segmented({ label: 'Harita altlığı', wide: true, value: k.base, options: [{ v: 'sokak', label: 'Sokak' }, { v: 'uydu', label: 'Uydu' }], onchange: (v) => c.kentBase(v) })),
-        note('Çizilecek alan: ' + nf(d.w) + ' × ' + nf(d.h) + ' m · ' + nf(d.w * d.h / 10000, 2) + ' ha. Haritada çerçeveyi sürükleyerek taşıyın, köşe ve kenarlarından boyutlandırın.'),
+        note(poly
+          ? 'Çizilecek alan: serbest biçim, ' + poly.length + ' köşe (dış kutu ' + nf(d.w) + ' × ' + nf(d.h) + ' m). Haritada köşeleri ayrı ayrı çekin, kenardaki + ile köşe ekleyin, köşeye çift tıklayarak silin. Veri dış kutu olarak indirilip alana göre kesilir.'
+          : 'Çizilecek alan: ' + nf(d.w) + ' × ' + nf(d.h) + ' m · ' + nf(d.w * d.h / 10000, 2) + ' ha. Haritada çerçeveyi sürükleyerek taşıyın, köşe ve kenarlarından boyutlandırın; serbest biçim (üçgen, asimetrik) için haritadaki kilidi açın.'),
         ui.btn(k.has ? 'Paftayı yeniden oluştur' : 'Paftayı oluştur', { icon: 'target', cls: 'btn-primary btn-wide', onclick: () => c.kentGenerate(), disabled: !!k.busy })), d.w + '×' + d.h, 'karea'),
     ];
   }
@@ -16485,9 +16641,21 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   ctl.kentArea = function (patch) {
     const k = Object.assign({}, get(), patch);
     const w = k.size, h = Math.round(k.size * k.ratio);
-    set(Object.assign({}, patch, { w: w, h: h }));
+    set(Object.assign({}, patch, { w: w, h: h, poly: null, lock: true })); // hazır ölçü seçimi dikdörtgene döner
     if (rt.map) rt.map.setFrame(w, h);
     if (App.kentFrame) App.kentFrame.sync();
+  };
+  // serbest biçimli alan: köşeler [[lat, lon], …]; merkez ve ölçü dış kutudan
+  ctl.kentPoly = function (pts) {
+    const b = kent.polyBox(pts);
+    set({ poly: pts.map((q) => [q[0], q[1]]), lat: b.lat, lon: b.lon, w: b.w, h: b.h });
+  };
+  // oran kilidi: kilit açılınca dikdörtgen köşeleri serbest çokgene dönüşür; kilitlenince dış kutuya (dikdörtgene) döner
+  ctl.kentLock = function (on) {
+    const k = get();
+    if (on) { set({ lock: true, poly: null }); return; }
+    const d = kent.dims(k), dLat = d.h / 2 / kent.KY, dLon = d.w / 2 / kent.kx(k.lat);
+    set({ lock: false, poly: [[k.lat + dLat, k.lon - dLon], [k.lat + dLat, k.lon + dLon], [k.lat - dLat, k.lon + dLon], [k.lat - dLat, k.lon - dLon]] });
   };
   // haritadaki çerçeveden (taşıma / boyutlandırma bitince): merkez ve serbest ölçü
   ctl.kentFrame = function (f) {
@@ -16528,8 +16696,20 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   function redraw(k) {
     if (!rt.data || !rt.eng) return;
     const cl = rt.site && rt.site.climate;
-    rt.svg = rt.eng.buildSVG(rt.data, { style: k.style, layers: k.layers, mode: k.mode, wind: cl ? cl.wind : null, windError: rt.site && !cl ? 'Rüzgar verisi alınamadı' : null, topo: rt.site && rt.site.terrain });
+    rt.svg = polySVG(rt.eng.buildSVG(rt.data, { style: k.style, layers: k.layers, mode: k.mode, wind: cl ? cl.wind : null, windError: rt.site && !cl ? 'Rüzgar verisi alınamadı' : null, topo: rt.site && rt.site.terrain }), rt.data.meta);
   }
+  /* serbest biçimli alan: motorun dikdörtgen kırpma yolunu ve zeminini çokgenle değiştir, çokgen sınırını çiz
+     (SVG, PNG, PDF aynı dizgiden üretildiği için hepsine geçer) */
+  function polySVG(svg, meta) {
+    if (!meta || !meta.poly || !svg) return svg;
+    const d = 'M' + meta.poly.map((q) => q[0].toFixed(2) + ' ' + (-q[1]).toFixed(2)).join('L') + 'Z';
+    const sw = (Math.max(meta.w, meta.h) / 600).toFixed(2);
+    return svg
+      .replace(/<clipPath id="kd-cerceve"><rect [^>]*\/><\/clipPath>/, '<clipPath id="kd-cerceve"><path d="' + d + '"/></clipPath>')
+      .replace(/<g id="zemin"><rect [^>]*?fill="([^"]*)"\/><\/g>/, '<g id="zemin"><path d="' + d + '" fill="$1"/></g>')
+      .replace(/<\/svg>\s*$/, '<path id="alan-siniri" d="' + d + '" fill="none" stroke="#17181B" stroke-width="' + sw + '" stroke-linejoin="round"/></svg>');
+  }
+  ctl.kentPolySVG = polySVG; // test için
   function change(patch, opts) {
     const k = Object.assign({}, get(), patch);
     redraw(k);
@@ -16548,6 +16728,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     // alanın merkezi: dinamik çerçevede çerçevenin merkezi; eski motorda harita merkezi
     const c = at || (rt.map && !(App.kentFrame && App.kentFrame.active()) ? rt.map.center() : { lat: k0.lat, lon: k0.lon });
     const d = kent.dims(k0);
+    const poly = kent.polyOf(k0); // serbest biçim: [[lat, lon], …] ya da null
     const seq = ++rt.seq;
     set({ busy: { title: 'Veri indiriliyor', msg: 'Hazırlanıyor…', frac: 0.02 }, lat: c.lat, lon: c.lon, results: null });
     ctl.kentEngine().then(function (m) {
@@ -16555,8 +16736,17 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         if (seq === rt.seq) set({ busy: { title: 'Veri indiriliyor', msg: a + ' / ' + n + ' veri parçası', frac: 0.05 + 0.9 * a / n } });
       }).then(function (data) {
         if (seq !== rt.seq) return;
+        // serbest biçimli alan: dış kutu indirildi, katmanlar çokgene kesilir; oranlar çokgen alanına göre düzeltilir
+        if (poly) {
+          const kx = kent.kx(c.lat);
+          data = App.kentClip.clipData(data, poly.map((q) => [(q[1] - c.lon) * kx, (q[0] - c.lat) * kent.KY]));
+        }
         rt.data = data; rt.site = null; rt.dirty3d = true;
         rt.metrics = m.Site.builtMetrics(data);
+        if (poly && data.meta.polyArea > 0) {
+          const f = data.meta.w * data.meta.h / data.meta.polyArea, mt = rt.metrics;
+          mt.coverage *= f; mt.far *= f; mt.green = Math.min(1, mt.green * f); mt.ha = data.meta.polyArea / 10000;
+        }
         rt.pz.touched = false;
         redraw(get());
         bump({ busy: null, has: true, view: 'plan' });
@@ -16825,6 +17015,11 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   function schedule() { if (!rafId) rafId = requestAnimationFrame(() => { rafId = 0; draw(); }); }
   function draw() {
     if (!M || !root || !root.isConnected) return;
+    lockUI();
+    const pm = !!(PG.live || kent.polyOf(get()));
+    root.classList.toggle('kp-mode', pm);
+    if (pm) { PG.draw(); R.draw(); return; }
+    PG.clear();
     const f = current(), b = bounds(f);
     const a = M.latLngToContainerPoint([b.n, b.w]), c = M.latLngToContainerPoint([b.s, b.e]);
     const x = Math.round(a.x), y = Math.round(a.y), w = Math.max(2, Math.round(c.x - a.x)), h = Math.max(2, Math.round(c.y - a.y));
@@ -16836,18 +17031,21 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     box.classList.toggle('kf-sm', w < 170 || h < 84);   // dar çerçevede ölçü çerçevenin altında
     box.classList.toggle('kf-xs', w < 64 || h < 64);    // çok küçükte kenar tutamaçları gizli
     box.classList.toggle('kf-live', !!drag);
+    R.draw();
+  }
+
+  function lockUI() {
     const lock = get().lock !== false;
     if (bLock.dataset.on !== String(lock)) {
       bLock.dataset.on = String(lock);
-      bLock.innerHTML = (lock ? ICON.lock : ICON.unlock) + '<span>' + (lock ? 'Oran kilitli' : 'Oran serbest') + '</span>';
+      bLock.innerHTML = (lock ? ICON.lock : ICON.unlock) + '<span>' + (lock ? 'Oran kilitli' : 'Serbest biçim') + '</span>';
       bLock.classList.toggle('on', lock);
       bLock.setAttribute('aria-pressed', String(lock));
-      const t = lock ? 'Oran kilitli: köşe ve kenarlar çerçevenin oranını korur (kare kare kalır). Kilidi açmak için tıklayın' : 'Oran serbest: köşe ve kenarlardan dikdörtgene çekilebilir. Kilitlemek için tıklayın';
+      const t = lock ? 'Oran kilitli: köşe ve kenarlar çerçevenin oranını korur (kare kare kalır). Kilidi açmak için tıklayın' : 'Serbest biçim: her köşe ayrı taşınır (üçgen, asimetrik dörtgen…); kenardaki + ile köşe eklenir, köşeye çift tıklayınca silinir. Dikdörtgene dönmek için tıklayın';
       bLock.title = t; bLock.setAttribute('aria-label', t);
       box.title = 'Sürükleyerek taşıyın · köşe ve kenarlardan boyutlandırın' + (lock ? ' (oran kilitli; Shift: serbest)' : ' (Shift: oranı koru)') + ' · Alt: merkezden';
     }
     box.setAttribute('aria-label', 'Çizilecek alan: ' + labA.textContent + ', ' + labB.textContent + '. Sürükleyerek taşıyın, köşelerden boyutlandırın, ok tuşlarıyla kaydırın.');
-    R.draw();
   }
 
   /* ---------------- çerçeve etkileşimi ---------------- */
@@ -16942,12 +17140,15 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const v = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] }[e.key];
     if (!v) return;
     e.preventDefault(); e.stopPropagation();
+    const poly = kent.polyOf(get());
+    if (poly) { const k = get(); ctl().kentPoly(poly.map((q) => [q[0] + v[1] * step / kent.KY, q[1] + v[0] * step / kent.kx(k.lat)])); return; }
     const f = current();
     ctl().kentFrame({ lat: f.lat + v[1] * step / kent.KY, lon: f.lon + v[0] * step / kent.kx(f.lat), w: f.w, h: f.h });
   }
   function bringHere() {
     if (!M) return;
-    const c = M.getCenter(), f = current();
+    const c = M.getCenter(), f = current(), poly = kent.polyOf(get());
+    if (poly) { const k = get(); ctl().kentPoly(poly.map((q) => [q[0] + c.lat - k.lat, q[1] + c.lng - k.lon])); schedule(); return; }
     // çerçeve ekrandan büyükse ekrana sığacak kadar küçültülmez; yalnızca taşınır
     ctl().kentFrame({ lat: c.lat, lon: c.lng, w: f.w, h: f.h });
     schedule();
@@ -17127,6 +17328,144 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     }
   };
 
+  /* ==========================================================================
+     Serbest biçimli alan (kilit açık): her köşe ayrı taşınır, kenar ortasındaki + köşe ekler,
+     köşeye çift tıklama / çift dokunma köşeyi siler (en az 3, en çok 8 köşe). Kendini kesen biçim,
+     3000 m'yi aşan dış kutu ya da 1000 m²'den küçük alan kabul edilmez (son geçerli biçimde kalır).
+     ========================================================================== */
+  const PG = {
+    live: null, drag: null, tap: null,
+    svg: null, mask: null, ring: null, dark: null, line: null, fill: null, gH: null, lab: null, labA: null, labB: null,
+    pts: function () { return PG.live || kent.polyOf(get()); },
+    local: function (pts) { // köşeler → yerel metre (ölçü için)
+      const lat0 = pts.reduce((t, q) => t + q[0], 0) / pts.length, kx = kent.kx(lat0), lon0 = pts[0][1];
+      return pts.map((q) => [(q[1] - lon0) * kx, (q[0] - lat0) * kent.KY]);
+    },
+    valid: function (pts) {
+      if (pts.length < kent.POLY_MIN) return false;
+      const b = kent.polyBox(pts);
+      if (b.w > kent.FRAME_MAX || b.h > kent.FRAME_MAX) return false;
+      const L = PG.local(pts);
+      if (App.kentClip.area(L) < 1000) return false;
+      const n = L.length, X = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        if (j === i + 1 || (i === 0 && j === n - 1)) continue; // komşu kenarlar
+        const a = L[i], b2 = L[(i + 1) % n], c = L[j], d = L[(j + 1) % n];
+        if (X(a, b2, c) * X(a, b2, d) < 0 && X(c, d, a) * X(c, d, b2) < 0) return false; // kendini kesiyor
+      }
+      return true;
+    },
+    build: function (parent) {
+      PG.svg = svg('svg', { class: 'kp', 'aria-hidden': 'false' }, parent);
+      PG.mask = svg('path', { class: 'kp-mask', 'fill-rule': 'evenodd' }, PG.svg);
+      PG.ring = svg('path', { class: 'kp-ring' }, PG.svg);
+      PG.dark = svg('path', { class: 'kp-dark' }, PG.svg);
+      PG.line = svg('path', { class: 'kp-line' }, PG.svg);
+      PG.fill = svg('path', { class: 'kp-fill', tabindex: '0', role: 'group' }, PG.svg);
+      PG.gH = svg('g', null, PG.svg);
+      PG.fill.addEventListener('pointerdown', PG.downMove);
+      PG.fill.addEventListener('keydown', keyMove);
+      shield(PG.svg);
+      PG.lab = el('div', 'kf-lab kp-lab', parent);
+      PG.labA = el('b', '', PG.lab); PG.labB = el('span', '', PG.lab);
+    },
+    clear: function () {
+      if (!PG.svg) return;
+      PG.svg.style.display = 'none'; PG.lab.style.display = 'none';
+    },
+    draw: function () {
+      const pts = PG.pts();
+      if (!pts) { PG.clear(); return; }
+      PG.svg.style.display = ''; PG.lab.style.display = '';
+      const P = pts.map((q) => M.latLngToContainerPoint([q[0], q[1]]));
+      const sz = M.getSize(), d = 'M' + P.map((p) => p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('L') + 'Z';
+      PG.mask.setAttribute('d', 'M-4000 -4000H' + (sz.x + 4000) + 'V' + (sz.y + 4000) + 'H-4000Z' + d);
+      [PG.ring, PG.dark, PG.line, PG.fill].forEach((e) => e.setAttribute('d', d));
+      while (PG.gH.firstChild) PG.gH.removeChild(PG.gH.firstChild);
+      const n = P.length;
+      // kenar ortası: köşe ekle
+      if (n < kent.POLY_MAX) for (let i = 0; i < n; i++) {
+        const a = P[i], b = P[(i + 1) % n];
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 48) continue;
+        const g = svg('g', { class: 'kp-m', transform: 'translate(' + ((a.x + b.x) / 2).toFixed(1) + ' ' + ((a.y + b.y) / 2).toFixed(1) + ')', 'data-i': i }, PG.gH);
+        svg('circle', { r: 9, class: 'kp-hit' }, g); svg('circle', { r: 6 }, g); svg('path', { d: 'M-3 0H3M0 -3V3' }, g);
+        g.addEventListener('pointerdown', PG.downAdd);
+      }
+      P.forEach((p, i) => {
+        const g = svg('g', { class: 'kp-v' + (n > kent.POLY_MIN ? ' del' : ''), transform: 'translate(' + p.x.toFixed(1) + ' ' + p.y.toFixed(1) + ')', 'data-i': i }, PG.gH);
+        svg('circle', { r: 16, class: 'kp-hit' }, g); svg('circle', { r: 8 }, g);
+        g.addEventListener('pointerdown', PG.downVertex);
+      });
+      // ölçü: alan, köşe sayısı, çevre (ağırlık merkezinde)
+      const L = PG.local(pts), A = App.kentClip.area(L);
+      let per = 0; for (let i = 0; i < n; i++) per += Math.hypot(L[(i + 1) % n][0] - L[i][0], L[(i + 1) % n][1] - L[i][1]);
+      let cx = 0, cy = 0, s6 = 0;
+      for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n], c = a.x * b.y - b.x * a.y; cx += (a.x + b.x) * c; cy += (a.y + b.y) * c; s6 += c; }
+      if (Math.abs(s6) > 1e-6) { cx /= 3 * s6; cy /= 3 * s6; } else { cx = P[0].x; cy = P[0].y; }
+      PG.lab.style.transform = 'translate(' + Math.round(cx) + 'px,' + Math.round(cy) + 'px) translate(-50%,-50%)';
+      PG.labA.textContent = A >= 10000 ? nf(A) + ' m² · ' + nf(A / 10000, 2) + ' ha' : nf(A) + ' m²';
+      PG.labB.textContent = n + ' köşe · çevre ' + (per >= 1000 ? nf(per / 1000, 2) + ' km' : nf(per) + ' m');
+      PG.fill.setAttribute('aria-label', 'Serbest biçimli alan: ' + PG.labA.textContent + ', ' + PG.labB.textContent + '. Sürükleyerek taşıyın, köşeleri ayrı ayrı çekin, ok tuşlarıyla kaydırın.');
+      PG.lab.classList.toggle('kf-live', !!PG.drag);
+    },
+    start: function (e, kind, i, pts) {
+      if (R.on || (e.button !== undefined && e.button !== 0)) return false;
+      e.preventDefault(); e.stopPropagation();
+      PG.drag = { kind: kind, i: i, id: e.pointerId, p0: pt(e), pts0: pts.map((q) => q.slice()), P0: pts.map((q) => M.latLngToContainerPoint([q[0], q[1]])), moved: kind === 'add' };
+      PG.live = pts.map((q) => q.slice());
+      window.addEventListener('pointermove', PG.move);
+      window.addEventListener('pointerup', PG.up);
+      window.addEventListener('pointercancel', PG.up);
+      root.classList.add('kf-dragging');
+      return true;
+    },
+    downMove: function (e) { const pts = kent.polyOf(get()); if (pts) PG.start(e, 'move', -1, pts); },
+    downVertex: function (e) { const pts = kent.polyOf(get()); if (pts) PG.start(e, 'vertex', +e.currentTarget.getAttribute('data-i'), pts); },
+    downAdd: function (e) {
+      const pts = kent.polyOf(get()), i = +e.currentTarget.getAttribute('data-i');
+      if (!pts || pts.length >= kent.POLY_MAX) return;
+      const a = pts[i], b = pts[(i + 1) % pts.length], nxt = pts.slice();
+      nxt.splice(i + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+      if (PG.start(e, 'add', i + 1, nxt)) PG.drag.kind = 'vertex';
+    },
+    move: function (e) {
+      const d = PG.drag;
+      if (!d || e.pointerId !== d.id) return;
+      const p = pt(e), dx = p.x - d.p0.x, dy = p.y - d.p0.y;
+      if (!d.moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      d.moved = true;
+      let nxt;
+      if (d.kind === 'move') nxt = d.P0.map((q) => { const ll = M.containerPointToLatLng([q.x + dx, q.y + dy]); return [ll.lat, ll.lng]; });
+      else { const ll = M.containerPointToLatLng([p.x, p.y]); nxt = d.pts0.map((q) => q.slice()); nxt[d.i] = [ll.lat, ll.lng]; }
+      if (d.kind === 'move' || PG.valid(nxt)) PG.live = nxt; // geçersizse son geçerli biçimde kalır
+      root.classList.toggle('kp-bad', d.kind !== 'move' && PG.live !== nxt);
+      schedule();
+    },
+    up: function (e) {
+      const d = PG.drag;
+      if (!d || e.pointerId !== d.id) return;
+      window.removeEventListener('pointermove', PG.move);
+      window.removeEventListener('pointerup', PG.up);
+      window.removeEventListener('pointercancel', PG.up);
+      root.classList.remove('kf-dragging', 'kp-bad');
+      const live = PG.live;
+      PG.drag = null; PG.live = null;
+      if (d.moved && live) { ctl().kentPoly(live); return; }
+      // köşeye çift tıklama / çift dokunma: köşeyi sil
+      if (d.kind === 'vertex' && e.type === 'pointerup') {
+        const now = Date.now(), t = PG.tap;
+        PG.tap = { i: d.i, at: now };
+        if (t && t.i === d.i && now - t.at < 380) {
+          PG.tap = null;
+          const pts = kent.polyOf(get());
+          if (pts && pts.length > kent.POLY_MIN) { const nxt = pts.slice(); nxt.splice(d.i, 1); if (PG.valid(nxt)) ctl().kentPoly(nxt); }
+          return;
+        }
+      }
+      schedule();
+    }
+  };
+
   /* ---------------- katmanın kurulumu ---------------- */
   function build(container) {
     root = el('div', 'kf');
@@ -17150,6 +17489,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     box.addEventListener('keydown', keyMove);
     shield(box);
 
+    PG.build(root); // serbest biçimli alan
+
     // cetvel çizimi
     R.svg = svg('svg', { class: 'km', 'aria-hidden': 'true' }, root);
     R.gFill = svg('g', null, R.svg); R.gLine = svg('g', null, R.svg); R.gRub = svg('g', null, R.svg);
@@ -17164,7 +17505,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     bHere.addEventListener('click', bringHere);
     bLock = el('button', 'kf-t kf-lock', tools);
     bLock.type = 'button';
-    bLock.addEventListener('click', () => ctl().kentSet({ lock: get().lock === false }));
+    bLock.addEventListener('click', () => { ctl().kentLock(get().lock === false); schedule(); });
     bRuler = el('button', 'kf-t', tools);
     bRuler.type = 'button'; bRuler.innerHTML = ICON.ruler + '<span>Ölç</span>'; bRuler.title = 'Cetvel: uzunluk ve alan ölç';
     bRuler.setAttribute('aria-label', 'Cetvel: uzunluk ve alan ölç'); bRuler.setAttribute('aria-pressed', 'false');
