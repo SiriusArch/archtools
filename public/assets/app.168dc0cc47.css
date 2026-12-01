@@ -591,6 +591,8 @@ box-shadow: var(--raise); backdrop-filter: blur(16px) saturate(1.4); -webkit-bac
 .kent-model[data-tool="site"], .kent-model[data-tool="zone"], .kent-model[data-tool="bld"], .kent-model[data-tool="park"], .kent-model[data-tool="parking"], .kent-model[data-tool="road"], .kent-model[data-tool="tree"], .kent-model[data-tool="treeline"], .kent-model[data-tool="stat"], .kent-model[data-tool="demo"] { cursor: crosshair; }
 .kd-numw { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .kd-rng { width: 100%; margin: 2px 0 0; accent-color: var(--ink); height: 18px; cursor: pointer; }
+.kd-meas { fill: rgba(231, 111, 81, .08); stroke: #E76F51; stroke-width: 2; stroke-dasharray: 7 4; pointer-events: none; }
+.kd-dim-l { text-anchor: start; fill: #B34A2E; }
 @font-face { font-family: 'Manrope'; font-style: normal; font-weight: 200 800; font-display: swap; src: url("/assets/fonts/manrope-latin.356c9eeb7e.woff") format("woff"); }
 @font-face { font-family: 'Unbounded'; font-style: normal; font-weight: 200 900; font-display: swap; src: url("/assets/fonts/unbounded-latin.da43013387.woff") format("woff"); }
 .intro { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; overflow: hidden; background-color: #08080A; color: #F6F7F9; transition: opacity .28s ease; }

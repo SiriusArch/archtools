@@ -62,7 +62,7 @@
     const sel = K().sel, list = objs().filter((o) => !o.hide && o.pts && o.pts.length && (!sel.length || sel.indexOf(o.id) >= 0));
     if (!list.length) return;
     const b = G.bbox(list.flatMap((o) => o.pts)), c = toC([(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]);
-    v.lookAt(c[0], c[1], Math.max(80, Math.max(b.x1 - b.x0, b.y1 - b.y0) * 1.6));
+    v.lookAt(c[0], c[1], Math.max(140, Math.max(b.x1 - b.x0, b.y1 - b.y0) * 2.6));
   };
 
   /* ---------------- tutamaçlar ---------------- */
@@ -198,7 +198,12 @@
       showLabel('Δ ' + nf(Math.hypot(dx, dy), 1) + ' m', [c[0], c[1], 2]);
     } else {
       let q = p;
-      if (ed.h.kind === 'height') { const H = v.heightAt(e.clientX, e.clientY, toC(ed.h.p)); if (H == null) return; q = [ed.h.p[0], ed.h.p[1], Math.max(1, H - 1)]; }
+      if (ed.h.kind === 'height') {
+        // göreli: imlecin ilk yüksekliğinden farkı kadar değişir; Shift ile dört kat ince
+        const H = v.heightAt(e.clientX, e.clientY, toC(ed.h.p)); if (H == null) return;
+        if (ed.H0 == null) { ed.H0 = H; ed.B0 = ed.o0.t === 'bld' ? D.heightOf(ed.o0) - (ed.o0.roof && ed.o0.roof !== 'flat' ? D.heightOf(ed.o0) - ((ed.o0.gh || 4.5) + (Math.max(1, ed.o0.floors) - 1) * (ed.o0.fh || 3.1)) : 0) : (ed.o0.h || 8); }
+        q = [ed.h.p[0], ed.h.p[1], Math.max(1, ed.B0 + (H - ed.H0) * (e.shiftKey ? 0.25 : 1))];
+      }
       else if (ed.h.kind === 'vtx') q = snap3(p, e, v);
       const o = kent.dsnHandles.applyHandle(ed.o0, ed.h, ed.p0, q, e);
       live[o.id] = o;

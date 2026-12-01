@@ -91,6 +91,8 @@ Harita katmanı (`modules/kentdoku/src/88-ui-kent-frame.js`): çizilecek alan ca
 
 **3B'de çizim ve düzenleme** (`79-ctl-kent-3d.js`, `engine/src/view3d.js`): 3B zemini harita karolarıdır; bütün çizim araçları 3B'de de çalışır (zemine tıklayarak köşe; çift tıklama / Enter bitirir). Nesneye tıklayıp sürükleyerek taşınır; tek seçili nesnede **tutamaçlar**: köşe, kenar (paralel öteleme), döndürme halkası, bina ve ağaç **yükseklik konisi** (yukarı-aşağı çekince kat artar / azalır), yol genişliği, ağaç aralığı; sürüklerken ölçü etiketi. Boşlukta sol tuş kamerayı döndürür, sağ tuş kaydırır. 2B'de aynı tutamaçlar (+ köşe ekleme, kenar çizgisinden öteleme, kat +/−). Geometri işlemleri 2B ve 3B'de ortaktır (`kent.dsnHandles`).
 
+**Kullanım kolaylıkları**: **Ölç** (M) — tasarım görünümünde nesne oluşturmadan uzunluk ölçer, ilk noktaya tıklayınca alanı da verir (Esc siler). Dokunmatik ekranda iki parmakla kaydırma ve yakınlaştırma (ikinci parmak gelince birincinin başlattığı işlem bırakılır). Tasarım görünümünün konumu ve yakınlığı tarayıcıda saklanır; sayfa yenilenince aynı yerde açılır. 3B yükseklik konisi göreli çalışır; Shift ile dört kat ince.
+
 **Canlı parametreler**: paneldeki sayısal değerlerin altında kaydırıcı vardır; sürükledikçe model 2B ve 3B'de hemen güncellenir, bırakınca tek geri-al adımı oluşur (`ctl.kentLive`, SNAPSHOT + geçmişe yazılmayan ara durumlar). Üretim zonunun parametreleri (emsal, kat, derinlik, çekme…) ya da biçimi değişince binalar aynı yerleşim düzeniyle anında yeniden üretilir.
 
 **Tasarım katmanı** (görünüm: **Tasarım**; sol panel: **Tasarım · İstatistik · Simülasyon**). Bağlam paftasının üstünde, yerel metre düzleminde senaryo çizimi:

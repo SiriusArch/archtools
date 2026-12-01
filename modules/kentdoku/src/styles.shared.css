@@ -443,3 +443,6 @@
 /* canlı kaydırıcılar (85-ui-kent-dsn.js) */
 .kd-numw { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .kd-rng { width: 100%; margin: 2px 0 0; accent-color: var(--ink); height: 18px; cursor: pointer; }
+/* ölçüm aracı (M) */
+.kd-meas { fill: rgba(231, 111, 81, .08); stroke: #E76F51; stroke-width: 2; stroke-dasharray: 7 4; pointer-events: none; }
+.kd-dim-l { text-anchor: start; fill: #B34A2E; }

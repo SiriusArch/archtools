@@ -17530,7 +17530,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const sel = K().sel, list = objs().filter((o) => !o.hide && o.pts && o.pts.length && (!sel.length || sel.indexOf(o.id) >= 0));
     if (!list.length) return;
     const b = G.bbox(list.flatMap((o) => o.pts)), c = toC([(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]);
-    v.lookAt(c[0], c[1], Math.max(80, Math.max(b.x1 - b.x0, b.y1 - b.y0) * 1.6));
+    v.lookAt(c[0], c[1], Math.max(140, Math.max(b.x1 - b.x0, b.y1 - b.y0) * 2.6));
   };
 
   /* ---------------- tutamaçlar ---------------- */
@@ -17666,7 +17666,12 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       showLabel('Δ ' + nf(Math.hypot(dx, dy), 1) + ' m', [c[0], c[1], 2]);
     } else {
       let q = p;
-      if (ed.h.kind === 'height') { const H = v.heightAt(e.clientX, e.clientY, toC(ed.h.p)); if (H == null) return; q = [ed.h.p[0], ed.h.p[1], Math.max(1, H - 1)]; }
+      if (ed.h.kind === 'height') {
+        // göreli: imlecin ilk yüksekliğinden farkı kadar değişir; Shift ile dört kat ince
+        const H = v.heightAt(e.clientX, e.clientY, toC(ed.h.p)); if (H == null) return;
+        if (ed.H0 == null) { ed.H0 = H; ed.B0 = ed.o0.t === 'bld' ? D.heightOf(ed.o0) - (ed.o0.roof && ed.o0.roof !== 'flat' ? D.heightOf(ed.o0) - ((ed.o0.gh || 4.5) + (Math.max(1, ed.o0.floors) - 1) * (ed.o0.fh || 3.1)) : 0) : (ed.o0.h || 8); }
+        q = [ed.h.p[0], ed.h.p[1], Math.max(1, ed.B0 + (H - ed.H0) * (e.shiftKey ? 0.25 : 1))];
+      }
       else if (ed.h.kind === 'vtx') q = snap3(p, e, v);
       const o = kent.dsnHandles.applyHandle(ed.o0, ed.h, ed.p0, q, e);
       live[o.id] = o;
@@ -17789,7 +17794,10 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       }).catch(() => { if (ver === S.ver) { c.st = 'err'; S.err++; } }).then(() => {
         if (ver !== S.ver) return;
         S.active--; pump();
-        if (!S.active && !S.queue.length) kent.streamListeners.forEach((fn) => { try { fn('idle'); } catch (e) { /* yok */ } });
+        if (!S.active && !S.queue.length) {
+          kent.streamListeners.forEach((fn) => { try { fn('idle'); } catch (e) { /* yok */ } });
+          ctl.kentSet({ rev: K().rev + 1 }); // alt bilgi (yüklü bina sayısı) güncellensin
+        }
       });
     }
   }
@@ -18526,6 +18534,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     stat: 'M4 4h16v16H4zM8 16v-4M12 16V8M16 16v-6',
     demo: 'M5 5l14 14M19 5L5 19M4 9V4h5M20 15v5h-5',
     ref: 'M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M15 9h.01',
+    measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2',
   };
   function ico(name) { return h('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('path', { d: IC[name] || IC.select })); }
 
@@ -18538,6 +18547,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       btn('select', 'Seç', 'V'), btn('pan', 'Kaydır', 'Boşluk'),
       h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
       ['site', 'zone', 'bld', 'park', 'parking', 'road', 'tree', 'treeline', 'stat', 'demo'].map((id) => btn(id, T[id] ? T[id].label : id, T[id] ? T[id].key : '')),
+      h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
+      btn('measure', 'Ölç', 'M'),
       h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
       h('label', { class: 'kd-tb', title: 'Referans görsel yükle (PNG, JPEG)', 'aria-label': 'Referans görsel yükle' }, ico('ref'),
         h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'sr', onchange: (e) => { c.kentRefUpload(e.target.files && e.target.files[0]); e.target.value = ''; } })));
@@ -20288,6 +20299,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     tree: { label: 'Ağaç', kind: 'point', key: 'T', hint: 'Her tıklama bir ağaç diker.' },
     treeline: { label: 'Ağaç dizisi', kind: 'line', key: 'L', hint: 'Bir çizgi çizin; çizgi boyunca aralıklarla ağaç dikilir.' },
     stat: { label: 'İstatistik zonu', kind: 'poly', key: 'I', hint: 'Rapor alanı: içinde kalanların alan ve yoğunluğu ayrıca hesaplanır. Üretimi etkilemez.' },
+    measure: { label: 'Ölç', kind: 'line', key: 'M', measure: true, hint: 'Nesne oluşturmadan uzunluk ölçer; ilk noktaya tıklayınca alan da ölçülür. Esc ölçümü siler.' },
     demo: { label: 'Yıkım', kind: 'poly', key: 'Y', hint: 'İçine düşen mevcut (bağlam) binaları tasarımdan kaldırır. Bir binaya tıklayarak da seçebilirsiniz.' },
   };
   const NAMES = { site: 'Proje sınırı', zone: 'Üretim zonu', bld: 'Bina', park: 'Park', parking: 'Otopark', road: 'Yol', tree: 'Ağaç', treeline: 'Ağaç dizisi', stat: 'İstatistik zonu', demo: 'Yıkım alanı', ref: 'Referans görsel' };
@@ -20365,7 +20377,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     el.addEventListener('wheel', wheel, { passive: false });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     new ResizeObserver(() => { if (!rt.dz.touched) fit(); else schedule(); }).observe(el);
-    setTimeout(() => fit(), 30);
+    setTimeout(() => { if (!loadView()) fit(); else schedule(); }, 30);
   };
 
   /* --- harita karoları (Esri; Web Mercator karoları yerel metre düzlemine yerleştirilir) --- */
@@ -20641,9 +20653,19 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     // kutu seçimi
     const bx = rt.ed.box;
     if (bx) out.push('<rect x="' + Math.min(bx.a[0], bx.b[0]).toFixed(1) + '" y="' + Math.min(bx.a[1], bx.b[1]).toFixed(1) + '" width="' + Math.abs(bx.b[0] - bx.a[0]).toFixed(1) + '" height="' + Math.abs(bx.b[1] - bx.a[1]).toFixed(1) + '" class="kd-box' + (bx.b[0] < bx.a[0] ? ' touch' : '') + '"/>');
+    // ölçüm (kalıcı değil): her kenarın uzunluğu, toplam ve kapalıysa alan
+    const ms = rt.ed.measure || (rt.ed.draft && TOOLS[rt.ed.draft.t] && TOOLS[rt.ed.draft.t].measure ? { pts: rt.ed.draft.pts.concat(rt.ed.cursor ? [rt.ed.cursor] : []), live: true } : null);
+    if (ms && ms.pts.length >= 2) {
+      out.push('<path d="' + path(ms.pts, R, ms.closed) + '" class="kd-meas"/>');
+      const n = ms.closed ? ms.pts.length : ms.pts.length - 1;
+      for (let i = 0; i < n; i++) { const a = ms.pts[i], b = ms.pts[(i + 1) % ms.pts.length], q = toS([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], R); out.push('<text x="' + q[0].toFixed(1) + '" y="' + (q[1] - 7).toFixed(1) + '" class="kd-dim">' + nf(Math.hypot(b[0] - a[0], b[1] - a[1]), 1) + ' m</text>'); }
+      ms.pts.forEach((p2) => { const q = toS(p2, R); out.push('<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="3.5" class="kd-dv"/>'); });
+      const last = toS(ms.pts[ms.pts.length - 1], R), tot = G.len(ms.pts, ms.closed);
+      out.push('<text x="' + (last[0] + 10).toFixed(1) + '" y="' + (last[1] + 18).toFixed(1) + '" class="kd-dim kd-dim-l">Σ ' + nf(tot, 1) + ' m' + (ms.closed && ms.pts.length > 2 ? ' · ' + nf(G.area(ms.pts)) + ' m² (' + nf(G.area(ms.pts) / 10000, 2) + ' ha)' : '') + '</text>');
+    }
     // çizim taslağı
     const dr = rt.ed.draft;
-    if (dr) {
+    if (dr && !(TOOLS[dr.t] && TOOLS[dr.t].measure)) {
       const T = TOOLS[dr.t], cur = rt.ed.cursor;
       const pts = dr.pts.concat(cur ? [cur] : []);
       if (T.kind === 'poly' && pts.length >= 2) out.push('<path d="' + path(pts, R, pts.length > 2) + '" class="kd-draft"/>');
@@ -20830,8 +20852,29 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   /* ---------------- işaretçi ---------------- */
   function ev(e) { const r = vpRect(); return { s: [e.clientX - r.left, e.clientY - r.top], R: r }; }
   function selSet(ids) { setK({ sel: ids }); }
+  /* dokunmatik: iki parmak kaydırır ve yakınlaştırır. İkinci parmak gelince birinci parmağın başlattığı işlem
+     (sürükleme, kutu seçimi) bırakılır; taslağa az önce eklenen nokta geri alınır. */
+  const touches = new Map();
+  function pinchStart() {
+    const t = Array.from(touches.values()), z = rt.dz;
+    rt.ed.pinch = { d0: Math.hypot(t[0][0] - t[1][0], t[0][1] - t[1][1]) || 1, c0: [(t[0][0] + t[1][0]) / 2, (t[0][1] + t[1][1]) / 2], z0: { k: z.k, x: z.x, y: z.y } };
+    if (rt.ed.drag && rt.ed.drag.kind === 'draw' && rt.ed.draft && rt.ed.draft.pts.length === 1) rt.ed.draft = null;
+    else if (rt.ed.touchPt && rt.ed.draft && rt.ed.draft.pts.length > 1) rt.ed.draft.pts.pop();
+    rt.ed.drag = null; rt.ed.live = null; rt.ed.box = null; rt.ed.touchPt = false;
+    schedule();
+  }
+  function pinchMove() {
+    const pz = rt.ed.pinch, t = Array.from(touches.values()); if (!pz || t.length < 2) return;
+    const R = vpRect(), d = Math.hypot(t[0][0] - t[1][0], t[0][1] - t[1][1]), c = [(t[0][0] + t[1][0]) / 2, (t[0][1] + t[1][1]) / 2];
+    const z = rt.dz, nk = Math.min(60, Math.max(0.02, pz.z0.k * d / pz.d0));
+    // başlangıçta iki parmağın ortasındaki nokta, şimdi parmakların ortasında kalır
+    const mx0 = pz.c0[0] - R.width / 2, my0 = pz.c0[1] - R.height / 2, mx = c[0] - R.width / 2, my = c[1] - R.height / 2;
+    z.x = mx - (mx0 - pz.z0.x) * nk / pz.z0.k; z.y = my - (my0 - pz.z0.y) * nk / pz.z0.k; z.k = nk; z.touched = true;
+    schedule();
+  }
   function down(e) {
     if (!rt.dsnEl) return;
+    if (e.pointerType === 'touch') { const r0 = vpRect(); touches.set(e.pointerId, [e.clientX - r0.left, e.clientY - r0.top]); if (touches.size === 2) { pinchStart(); return; } if (touches.size > 2) return; }
     const { s, R } = ev(e), p = toD(s[0], s[1], R), k = K();
     rt.dsnEl.focus({ preventScroll: true });
     try { rt.dsnEl.setPointerCapture(e.pointerId); } catch (err) { /* yok */ }
@@ -20845,9 +20888,10 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       const dr = rt.ed.draft;
       const prev = dr && dr.pts.length ? dr.pts[dr.pts.length - 1] : null;
       const q = snapPt(p, e, prev);
-      if (!dr) { rt.ed.draft = { t: k.dtool, pts: [q], s0: s, rect: T.kind === 'poly' }; rt.ed.drag = { kind: 'draw', s0: s }; schedule(); return; }
-      // ilk köşeye tıklama kapatır
-      if (T.kind === 'poly' && dr.pts.length >= 3) { const f = toS(dr.pts[0], R); if (Math.hypot(f[0] - s[0], f[1] - s[1]) <= 10) { finish(); return; } }
+      if (!dr) { if (T.measure) rt.ed.measure = null; rt.ed.draft = { t: k.dtool, pts: [q], s0: s, rect: T.kind === 'poly' }; rt.ed.drag = { kind: 'draw', s0: s }; rt.ed.touchPt = e.pointerType === 'touch'; schedule(); return; }
+      rt.ed.touchPt = e.pointerType === 'touch';
+      // ilk köşeye tıklama kapatır (ölçümde alan ölçülür)
+      if ((T.kind === 'poly' || T.measure) && dr.pts.length >= 3) { const f = toS(dr.pts[0], R); if (Math.hypot(f[0] - s[0], f[1] - s[1]) <= 10) { if (T.measure) dr.closed = true; finish(); return; } }
       dr.pts.push(q); dr.rect = false; schedule();
       return;
     }
@@ -20886,6 +20930,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     if (!e.shiftKey && k.sel.length) selSet([]);
   }
   function move(e) {
+    if (e.pointerType === 'touch' && touches.has(e.pointerId)) { const r0 = vpRect(); touches.set(e.pointerId, [e.clientX - r0.left, e.clientY - r0.top]); if (rt.ed.pinch) { pinchMove(); return; } }
     const { s, R } = ev(e), p = toD(s[0], s[1], R), k = K(), dg = rt.ed.drag;
     if (dg && dg.kind === 'pan') { rt.dz.x = dg.z0.x + s[0] - dg.s0[0]; rt.dz.y = dg.z0.y + s[1] - dg.s0[1]; rt.dz.touched = true; schedule(); return; }
     const T = TOOLS[k.dtool];
@@ -20925,11 +20970,12 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     schedule();
   }
   function up(e) {
+    if (e.pointerType === 'touch') { touches.delete(e.pointerId); if (rt.ed.pinch) { if (touches.size < 2) rt.ed.pinch = null; saveView(); return; } }
     const dg = rt.ed.drag, k = K();
     rt.ed.drag = null;
     try { rt.dsnEl.releasePointerCapture(e.pointerId); } catch (err) { /* yok */ }
     if (!dg) return;
-    if (dg.kind === 'pan') { schedule(); return; }
+    if (dg.kind === 'pan') { schedule(); saveView(); return; }
     if (dg.kind === 'draw') {
       const dr = rt.ed.draft;
       if (dr && dr.rect && dr.dragging) { // sürüklenen dikdörtgen
@@ -20984,13 +21030,29 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       if (o.pts.length > min) kd({ op: 'upd', ids: [o.id], patch: { pts: o.pts.filter((_, i) => i !== hd.i) } });
     }
   }
+  /* görünüm kaydı (kişisel kolaylık): tasarım başlangıcı aynıysa sayfa yenilenince aynı yerde açılır */
+  const VIEW_KEY = 'archtools.kent.view';
+  let saveT = null;
+  function saveView() {
+    clearTimeout(saveT);
+    saveT = setTimeout(function () { try { const o = geoOrigin(); if (o) window.localStorage.setItem(VIEW_KEY, JSON.stringify({ lat: o.lat, lon: o.lon, k: rt.dz.k, x: rt.dz.x, y: rt.dz.y })); } catch (err) { /* depolama yok */ } }, 400);
+  }
+  function loadView() {
+    try {
+      // tasarım boşken başlangıç noktası kayda girmez: o zaman haritanın konumu (ui.kent lat / lon) karşılaştırılır
+      const v = JSON.parse(window.localStorage.getItem(VIEW_KEY) || 'null'), o = geoOrigin();
+      if (!v || !o || Math.abs(v.lat - o.lat) > 1e-7 || Math.abs(v.lon - o.lon) > 1e-7 || !(v.k > 0)) return false;
+      Object.assign(rt.dz, { k: v.k, x: v.x, y: v.y, touched: true });
+      return true;
+    } catch (err) { return false; }
+  }
   function wheel(e) {
     e.preventDefault();
     const { s, R } = ev(e), z = rt.dz;
     const nk = Math.min(60, Math.max(0.02, z.k * Math.exp(-e.deltaY * 0.0015)));
     const mx = s[0] - R.width / 2, my = s[1] - R.height / 2;
     z.x = mx - (mx - z.x) * nk / z.k; z.y = my - (my - z.y) * nk / z.k; z.k = nk; z.touched = true;
-    schedule();
+    schedule(); saveView();
   }
 
   /* ---------------- taslağı bitir ---------------- */
@@ -21001,6 +21063,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     const T = TOOLS[dr.t];
     // art arda aynı nokta (çift tıklamanın ilk tıklaması) atılır
     const pts = dr.pts.filter((q, i) => i === 0 || Math.hypot(q[0] - dr.pts[i - 1][0], q[1] - dr.pts[i - 1][1]) > 0.05);
+    if (T.measure) { rt.ed.measure = pts.length >= 2 ? { pts: pts, closed: !!dr.closed } : null; schedule(); return; }
     if (T.kind === 'poly') {
       if (pts.length < 3 || G.area(pts) < 4) { ctl.toast('Alan için en az üç köşe gerekir.'); schedule(); return; }
       if (G.selfX(pts)) { ctl.toast('Kenarları kesişen biçim çizilemez.', 'error'); schedule(); return; }
@@ -21043,6 +21106,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       if (key === 'Escape') { e.preventDefault(); rt.ed.draft = null; schedule(); if (ctl.kent3dDraft) ctl.kent3dDraft(); return; }
       if (key === 'Backspace') { e.preventDefault(); rt.ed.draft.pts.pop(); if (!rt.ed.draft.pts.length) rt.ed.draft = null; schedule(); if (ctl.kent3dDraft) ctl.kent3dDraft(); return; }
     }
+    if (key === 'Escape' && rt.ed.measure) { rt.ed.measure = null; schedule(); return; }
     if (key === 'Escape') { if (k.dtool !== 'select') ctl.kentTool('select'); else if (k.sel.length) selSet([]); else if (k.keys) setK({ keys: false }); return; }
     if ((key === 'Delete' || key === 'Backspace') && k.sel.length) { e.preventDefault(); ctl.kentDel(); return; }
     if (mod && key.toLowerCase() === 'd') { e.preventDefault(); ctl.kentDup(); return; }
@@ -21549,7 +21613,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   ctl.kentTargets = function (patch) { kd({ op: 'targets', patch: patch }); };
   ctl.kentHideCtx = function (on) { kd({ op: 'hideCtx', on: on }); };
   ctl.kentDsnOpen = function () {
-    if (!kent.isBounded()) { ensureOrigin(); setTimeout(() => { if (!rt.dz.touched) fit(); else schedule(); }, 40); return; }
+    if (!kent.isBounded()) { ensureOrigin(); setTimeout(() => { if (!rt.dz.touched && !loadView()) fit(); else schedule(); }, 40); return; }
     // sayfa yenilendikten sonra: tasarımın konumunda bağlam verisi yoksa harita oraya gider
     const o = P().origin;
     if (o && !rt.data) {

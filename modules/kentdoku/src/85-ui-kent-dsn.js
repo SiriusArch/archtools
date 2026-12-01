@@ -38,6 +38,7 @@
     stat: 'M4 4h16v16H4zM8 16v-4M12 16V8M16 16v-6',
     demo: 'M5 5l14 14M19 5L5 19M4 9V4h5M20 15v5h-5',
     ref: 'M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M15 9h.01',
+    measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2',
   };
   function ico(name) { return h('svg', { viewBox: '0 0 24 24', width: 18, height: 18, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.9, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, h('path', { d: IC[name] || IC.select })); }
 
@@ -50,6 +51,8 @@
       btn('select', 'Seç', 'V'), btn('pan', 'Kaydır', 'Boşluk'),
       h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
       ['site', 'zone', 'bld', 'park', 'parking', 'road', 'tree', 'treeline', 'stat', 'demo'].map((id) => btn(id, T[id] ? T[id].label : id, T[id] ? T[id].key : '')),
+      h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
+      btn('measure', 'Ölç', 'M'),
       h('i', { class: 'kd-sep', 'aria-hidden': 'true' }),
       h('label', { class: 'kd-tb', title: 'Referans görsel yükle (PNG, JPEG)', 'aria-label': 'Referans görsel yükle' }, ico('ref'),
         h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'sr', onchange: (e) => { c.kentRefUpload(e.target.files && e.target.files[0]); e.target.value = ''; } })));

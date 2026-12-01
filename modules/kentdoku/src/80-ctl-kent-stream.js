@@ -81,7 +81,10 @@
       }).catch(() => { if (ver === S.ver) { c.st = 'err'; S.err++; } }).then(() => {
         if (ver !== S.ver) return;
         S.active--; pump();
-        if (!S.active && !S.queue.length) kent.streamListeners.forEach((fn) => { try { fn('idle'); } catch (e) { /* yok */ } });
+        if (!S.active && !S.queue.length) {
+          kent.streamListeners.forEach((fn) => { try { fn('idle'); } catch (e) { /* yok */ } });
+          ctl.kentSet({ rev: K().rev + 1 }); // alt bilgi (yüklü bina sayısı) güncellensin
+        }
       });
     }
   }
