@@ -132,3 +132,30 @@ test('güneş: tepenin arkasındaki zemin akşam güneşi almaz', () => {
   assert.equal(S.sunHoursGrid(grid, [], noon, 1, hill)[0], 1, 'öğlen güneş alır');
   assert.equal(S.sunHoursGrid(grid, [], evening, 1, null)[0], 1, 'arazisiz hep güneş');
 });
+
+test('çekirdek: binanın içinde, kat sayısına göre asansör, elle sayı', () => {
+  const b = (pts, f, x) => Object.assign({ t: 'bld', pts: pts, floors: f, lvl: 'basic' }, x || {});
+  const lam = [[0, 0], [60, 0], [60, 14], [0, 14]];
+  const c8 = D.coresOf(b(lam, 8));
+  assert.equal(c8.length, 2);
+  assert.deepEqual(c8[0].mods.map((m) => m.kind), ['stair', 'lift', 'wet']);
+  for (const c of c8) for (const q of c.pts) assert.ok(G.inside(q, [[-0.01, -0.01], [60.01, -0.01], [60.01, 14.01], [-0.01, 14.01]]));
+  assert.deepEqual(D.coresOf(b(lam, 3))[0].mods.map((m) => m.kind), ['stair', 'wet']);
+  assert.equal(D.coresOf(b(lam, 8, { core: { n: 3 } })).length, 3);
+  assert.equal(D.coresOf(b(lam, 8, { core: { n: -1 } })).length, 0);
+  const A = D.shapeAt('avlu', [0, 0], 0, 0, 0), ca = D.coresOf(b(A.pts, 6, { holes: A.holes }));
+  assert.ok(ca.length >= 1 && ca.every((c) => !c.pts.some((q) => G.inside(q, A.holes[0]))), 'avluya düşmez');
+});
+
+test('otopark: en çok araç önce, seçenekler kapasiteyi azaltır, yerler üst üste binmez', () => {
+  const lot = [[0, 0], [60, 0], [60, 60], [0, 60]], strip = [[0, 0], [80, 0], [80, 9], [0, 9]];
+  const minD = (sp) => { let m = Infinity; for (let i = 0; i < sp.length; i++) for (let j = i + 1; j < sp.length; j++) { const a = G.centroid(sp[i]), c = G.centroid(sp[j]); m = Math.min(m, Math.hypot(a[0] - c[0], a[1] - c[1])); } return m; };
+  const full = D.parkLayout(lot, { layout: 'oto' });
+  assert.equal(full.count, 168);
+  const red = D.parkLayout(lot, { layout: 'oto', island: 6, acc: true, margin: 1.5 });
+  assert.ok(red.count < full.count && red.islands.length > 0 && red.acc.length >= 1);
+  assert.equal(D.parkLayout(lot, { layout: 'oto', cap: 50 }).count, 50);
+  const s = D.parkLayout(strip, { layout: 'oto' });
+  assert.equal(s.count, 32, 'dar şerit: tek sıra');
+  assert.ok(minD(s.spots) >= 2.49 && minD(full.spots) >= 2.49, 'bindirme yok');
+});

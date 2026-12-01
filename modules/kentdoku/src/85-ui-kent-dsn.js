@@ -291,9 +291,23 @@
         (() => { const t = D.TYPE_PLANS.find((x) => x.id === tp.kind); return dm.D < t.depth[0] || dm.D > t.depth[1] ? note(t.label + ' tip plan için önerilen derinlik ' + t.depth[0] + '–' + t.depth[1] + ' m; bu bina ' + nf(dm.D, 1) + ' m.', 'warn') : null; })(),
         kv([['Daire', nf(u.units) + ' (' + nf(u.perFloor, 1) + ' / kat)'], ['Çekirdek', String(u.cores)], ['Net alan', nf(u.nia) + ' m²'], ['Ortalama daire', nf(u.avg) + ' m²']]),
         h('div', { class: 'kd-mix' }, D.UNIT_TYPES.map((t) => h('span', { key: t.id }, h('b', {}, String(u.byType[t.id] || 0)), t.label)))), null, 'kd-tp') : null,
+      bldCore(o),
       o.zone ? note('Bu bina bir üretim zonuna bağlı; zon yeniden üretilince değişir. Elle düzenlemeyi korumak için zondan ayırın.') : null,
       o.zone ? ui.btn('Zondan ayır', { icon: 'link', onclick: () => set({ zone: undefined }) }) : null,
     ];
+  }
+
+  // çekirdek: sayı (otomatik / elle / yok), asansör (otomatik / var / yok), modül özeti
+  function bldCore(o) {
+    if (o.lvl === 'context' || o.lvl === 'volume') return null;
+    const c = ctl(), cf = o.core || {}, set = (q) => c.kentObj(o.id, { core: Object.assign({}, cf, q) });
+    const list = kent.dsnCores ? kent.dsnCores(o) : [];
+    const lift = list.some((x) => x.mods.some((m) => m.kind === 'lift'));
+    return ui.section('Çekirdek', h('div', { class: 'sec-box' },
+      ui.fld2('Sayı', ui.segmented({ label: 'Çekirdek sayısı', wide: true, value: cf.n === -1 ? 'yok' : cf.n > 0 ? String(cf.n) : 'oto', options: [{ v: 'oto', label: 'Otomatik', title: 'Tip planda kaçış uzaklığına göre, yoksa her ≈ 40 m için bir' }, { v: '1', label: '1' }, { v: '2', label: '2' }, { v: '3', label: '3' }, { v: 'yok', label: 'Yok' }], onchange: (v) => set({ n: v === 'oto' ? 0 : v === 'yok' ? -1 : Number(v) }) })),
+      ui.fld2('Asansör', ui.segmented({ label: 'Asansör', wide: true, value: cf.lift == null ? 'oto' : cf.lift ? 'var' : 'yok', options: [{ v: 'oto', label: 'Otomatik', title: '4 ve daha çok katta' }, { v: 'var', label: 'Var' }, { v: 'yok', label: 'Yok' }], onchange: (v) => set({ lift: v === 'oto' ? null : v === 'var' }) })),
+      kv([['Çekirdek', String(list.length)], ['Modüller', list.length ? list[0].mods.map((m) => D.CORE_MODS[m.kind].label).join(' + ') : '—'], ['Asansör', lift ? 'var' : 'yok']]),
+      h('div', { class: 'kd-legend kd-legend-in' }, ['stair', 'lift', 'wet'].map((kk) => h('span', { key: kk }, h('i', { class: 'kd-cmk ' + kk }), D.CORE_MODS[kk].label)))), null, 'kd-core');
   }
 
   function roadPanel(state, o) {
@@ -325,8 +339,13 @@
       sel('Tür', p.kind, D.PARK_TYPES.map((t) => [t.id, t.label]), (v) => set({ kind: v })),
       p.kind === 'acik' ? [
         ui.fld2('Yerleşim', ui.segmented({ label: 'Yerleşim', wide: true, value: p.layout, options: [{ v: 'oto', label: 'Otomatik', title: 'Yön, açı ve sıra düzeni alana göre en çok park yeri verecek biçimde seçilir' }, { v: 'tek', label: 'Tek sıra', title: 'Uzun kenar boyunca, dışarıdan girilen tek sıra' }, { v: 'cift', label: 'Çift sıra', title: 'Aralarında manevra yolu olan sırt sırta sıralar' }, { v: 'cevre', label: 'Çevre', title: 'Kenarlarda birer sıra, ortada çift sıralar' }], onchange: (v) => set({ layout: v }) })),
-        p.layout === 'oto' ? (function () { const L = D.parkLayout(o.pts, p); return L.auto ? note('Seçilen düzen: ' + { cift: 'çift sıra', cevre: 'çevre', tek: 'tek sıra' }[L.auto.layout] + ' · ' + L.auto.angle + '° · alan biçimine göre yeniden hesaplanır.') : null; })() : null,
-        p.layout === 'oto' ? null : sel('Park açısı', String(p.angle), Object.keys(D.PARK_ANGLES).sort((a, b) => b - a).map((a) => [a, a + '°']), (v) => { const A = D.PARK_ANGLES[v]; set({ angle: Number(v), sd: A.depth, aisle: Math.max(A.aisle, v === '90' ? 6 : A.aisle) }); }),
+        p.layout === 'oto' ? (function () { const L = D.parkLayout(o.pts, p); return L.auto ? note('Öncelik en çok araç: ' + { cift: 'çift sıra', cevre: 'çevre', tek: 'tek sıra' }[L.auto.layout] + ' · ' + (L.auto.angle === 0 ? 'paralel' : L.auto.angle + '°') + ' seçildi (yön, açı ve sıra düzeni denenir).') : null; })() : null,
+        p.layout === 'oto' ? null : sel('Park açısı', String(p.angle), Object.keys(D.PARK_ANGLES).sort((a, b) => b - a).map((a) => [a, a === '0' ? 'Paralel' : a + '°']), (v) => { const A = D.PARK_ANGLES[v]; set({ angle: Number(v), sd: A.depth, aisle: Math.max(A.aisle, v === '90' ? 6 : A.aisle) }); }),
+        // kapasiteyi bilerek azaltan seçenekler
+        num('Kenar boşluğu', p.margin || 0, { min: 0, max: 10, step: 0.5, unit: 'm', set: (v) => set({ margin: v }), hint: 'Parsel kenarından yaya / peyzaj payı' }),
+        num('Ağaç adası', p.island || 0, { min: 0, max: 20, step: 1, unit: 'yerde 1', set: (v) => set({ island: Math.round(v) }), hint: '0: yok. Ör. 6 → her 6 yerden sonra bir ada' }),
+        ui.toggle({ label: 'Engelli yeri (her 50 yerde 1, en az 1)', on: !!p.acc, onclick: () => set({ acc: !p.acc }) }),
+        num('Üst sınır', p.cap || 0, { min: 0, max: 5000, step: 1, unit: 'yer', set: (v) => set({ cap: Math.round(v) }), hint: '0: sınırsız (en çok araç)' }),
         num('Park yeri genişliği', p.sw, { min: 2, max: 4, step: 0.1, unit: 'm', set: (v) => set({ sw: v }) }),
         num('Park yeri derinliği', p.sd, { min: 4, max: 7, step: 0.1, unit: 'm', set: (v) => set({ sd: v }) }),
         num('Manevra yolu', p.aisle, { min: ang.aisle, max: 10, step: 0.1, unit: 'm', set: (v) => set({ aisle: v }), hint: p.angle + '° için en az ' + ang.aisle + ' m' }),
@@ -334,7 +353,11 @@
         num('Kat sayısı', p.levels, { min: 1, max: 10, set: (v) => set({ levels: Math.round(v) }) }),
         num('Araç başına alan', p.perSpot, { min: 15, max: 40, unit: 'm²', set: (v) => set({ perSpot: v }), hint: 'Rampa ve manevra dahil' }),
       ],
-      kv([['Park yeri', nf(n)], ['Alan', nf(G.area(o.pts)) + ' m²']]))), null, 'kd-lot'];
+      (function () {
+        if (p.kind !== 'acik') return kv([['Park yeri', nf(n)], ['Alan', nf(G.area(o.pts)) + ' m²']]);
+        const mx = D.parkLayout(o.pts, Object.assign({}, p, { layout: 'oto', margin: 0, island: 0, acc: false, cap: 0, sw: 2.5, sd: 5, aisle: 6 })).count, L = D.parkLayout(o.pts, p);
+        return kv([['Park yeri', nf(n) + (mx > n ? ' / en çok ' + nf(mx) : ' (en çok)')], ['Engelli yeri', nf((L.acc || []).length)], ['Ağaç adası', nf((L.islands || []).length)], ['Yer başına alan', n ? nf(G.area(o.pts) / n, 1) + ' m²' : '—'], ['Alan', nf(G.area(o.pts)) + ' m²']]);
+      })())), null, 'kd-lot'];
   }
 
   function treePanel(state, o) {
@@ -406,6 +429,7 @@
       h('div', { class: 'tgl-row' },
         ui.toggle({ label: 'Etiketler', on: k.labels, onclick: () => c.kentSet({ labels: !k.labels }) }),
         ui.toggle({ label: 'Tip plan çizgileri', on: k.plans, onclick: () => c.kentSet({ plans: !k.plans }) }),
+        ui.toggle({ label: 'Çekirdekler (merdiven, asansör, ıslak hacim)', on: k.cores !== false, onclick: () => c.kentSet({ cores: k.cores === false }) }),
         ui.toggle({ label: 'Gürültü bantları', on: k.noise, onclick: () => c.kentSet({ noise: !k.noise }) }),
         ui.toggle({ label: 'Yapışma', on: k.snap, onclick: () => c.kentSet({ snap: !k.snap }), title: 'Köşe, kenar ortası ve kenarlara yapış (Alt ile geçici kapat)' }),
         ui.toggle({ label: 'Koordinat', on: k.coords, onclick: () => c.kentSet({ coords: !k.coords }) }),

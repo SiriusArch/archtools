@@ -282,6 +282,12 @@
 .kent-dsn[data-h="sc"] { cursor: nwse-resize; }
 .kd-guide { fill: none; stroke: #D6336C; stroke-width: 1; stroke-dasharray: 5 4; pointer-events: none; }
 .kd-edge { font-size: 10.5px; fill: var(--ink-2); }
+.kd-cm { stroke: rgba(23,24,27,.55); stroke-width: .8; pointer-events: none; }
+.kd-cm.stair { fill: #D8D6D0; } .kd-cm.lift { fill: #A9B3C2; } .kd-cm.wet { fill: #B5D3E4; }
+.kd-acc { fill: rgba(47, 98, 217, .55); stroke: #FFFFFF; stroke-width: 1; pointer-events: none; }
+.kd-isl { fill: #8DB87A; stroke: #5E8C4C; stroke-width: .8; pointer-events: none; }
+.kd-cmk { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.kd-cmk.stair { background: #D8D6D0; } .kd-cmk.lift { background: #A9B3C2; } .kd-cmk.wet { background: #B5D3E4; }
 .kd-coord { font: 600 11.5px var(--f-body); fill: var(--ink-2); paint-order: stroke; stroke: var(--bg-2); stroke-width: 3px; }
 
 /* yüzen cam arayüz */

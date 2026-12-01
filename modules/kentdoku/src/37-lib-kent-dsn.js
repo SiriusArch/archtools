@@ -208,7 +208,7 @@
     { id: 'nokta', label: 'Nokta', hint: 'Kare kule / nokta bloklar' },
   ];
   // açılı park yeri: açı → park yeri derinliği ve en az manevra yolu (m); 90° için yaygın tasarım değerleri
-  const PARK_ANGLES = { 90: { depth: 5.0, aisle: 6.0 }, 75: { depth: 5.3, aisle: 5.0 }, 60: { depth: 5.2, aisle: 4.0 }, 45: { depth: 4.8, aisle: 3.5 }, 30: { depth: 4.2, aisle: 3.0 } };
+  const PARK_ANGLES = { 0: { depth: 2.3, aisle: 3.5 }, 90: { depth: 5.0, aisle: 6.0 }, 75: { depth: 5.3, aisle: 5.0 }, 60: { depth: 5.2, aisle: 4.0 }, 45: { depth: 4.8, aisle: 3.5 }, 30: { depth: 4.2, aisle: 3.0 } };
   const PARK_TYPES = [
     { id: 'acik', label: 'Açık otopark' },
     { id: 'bodrum', label: 'Bodrum otopark' },
@@ -448,6 +448,39 @@
     const perFloor = resF ? n / resF : 0;
     return { units: n, byType: byType, cores: cores, nia: nia, resFloors: resF, perFloor: perFloor, avg: avg, kind: t.id, L: L, D: dm.D, frame: dm.F };
   }
+  /* ======================================================================
+     ÇEKİRDEK (düşey dolaşım): merdiven + asansör + ıslak hacim / tesisat şaftı modülleri
+     Çekirdek sayısı: binada elle verilmişse (b.core.n), tip planda kaçış uzaklığına göre (u.cores), yoksa her
+     ≈ 40 m uzunluk için bir. Asansör 4 ve daha çok katta (b.core.lift ile zorlanabilir). Çekirdek yönlü çerçevede
+     bina derinliğinin ortasına (galeride arka kenara) yerleşir; biçimin içine sığmazsa en yakın sığan yere kayar.
+     Dönen: [{ pts (çekirdek dörtgeni), mods: [{ kind: 'stair' | 'lift' | 'wet', pts }] }] (dünya koordinatı)
+     ====================================================================== */
+  const CORE_MODS = { stair: { label: 'Merdiven', w: 2.8 }, lift: { label: 'Asansör', w: 2.3 }, wet: { label: 'Islak hacim / şaft', w: 1.9 } };
+  function coresOf(b, u) {
+    if (!b || b.t !== 'bld' || b.lvl === 'volume' || b.lvl === 'context' || !b.pts || b.pts.length < 3) return [];
+    const floors = b.floors || 1, cf = b.core || {};
+    if (cf.n === -1 || (floors < 2 && !(cf.n > 0))) return [];
+    const F = G.frame(b.pts), bb = F.bb, L = bb.x1 - bb.x0, Dp = bb.y1 - bb.y0;
+    if (L < 6 || Dp < 5) return [];
+    const loc = G.ccw(F.loc), holes = (b.holes || []).map((hh) => hh.map(F.toL));
+    const lift = cf.lift != null ? !!cf.lift : floors >= 4;
+    const kinds = ['stair'].concat(lift ? ['lift'] : []).concat(['wet']);
+    const cw = kinds.reduce((s2, k) => s2 + CORE_MODS[k].w, 0), cd = Math.max(3.2, Math.min(6, Dp * 0.45));
+    const n = cf.n > 0 ? Math.min(12, Math.round(cf.n)) : (u && u.cores) || Math.max(1, Math.round(L / 40));
+    const fits = (x0, y0) => { const r = G.rect(x0, y0, x0 + cw, y0 + cd); return r.every((q) => G.inside(q, loc)) && G.inside([x0 + cw / 2, y0 + cd / 2], loc) && !holes.some((hh) => r.some((q) => G.inside(q, hh)) || G.inside([x0 + cw / 2, y0 + cd / 2], hh)); };
+    const out = [];
+    for (let c = 0; c < n; c++) {
+      const xc = bb.x0 + (c + 0.5) * L / n, yc = u && u.kind === 'galeri' ? bb.y1 - cd / 2 - 0.3 : (bb.y0 + bb.y1) / 2;
+      let pos = null;
+      for (let r = 0; r <= Math.max(L, Dp) && !pos; r += 1) for (const [dx, dy] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, r], [r, -r], [-r, -r]]) { if (fits(xc - cw / 2 + dx, yc - cd / 2 + dy)) { pos = [xc - cw / 2 + dx, yc - cd / 2 + dy]; break; } }
+      if (!pos || out.some((o) => Math.abs(o.x - pos[0]) < cw && Math.abs(o.y - pos[1]) < cd)) continue;
+      const mods = []; let x = pos[0];
+      kinds.forEach((k) => { mods.push({ kind: k, pts: G.rect(x, pos[1], x + CORE_MODS[k].w, pos[1] + cd).map(F.toW) }); x += CORE_MODS[k].w; });
+      out.push({ x: pos[0], y: pos[1], pts: G.rect(pos[0], pos[1], pos[0] + cw, pos[1] + cd).map(F.toW), mods: mods });
+    }
+    return out.map((o) => ({ pts: o.pts, mods: o.mods }));
+  }
+
   /* plan çizimi için: daire ayırıcı çizgileri ve çekirdek dikdörtgenleri (dünya koordinatı) */
   function planLines(b, u) {
     if (!u || !u.units || !u.resFloors) return { walls: [], cores: [], corr: [] };
@@ -456,11 +489,7 @@
     const walls = [], cores = [], corr = [];
     const step = L / perSide;
     for (let i = 1; i < perSide; i++) { const x = bb.x0 + i * step; walls.push([F.toW([x, bb.y0]), F.toW([x, bb.y1])]); }
-    for (let c = 0; c < u.cores; c++) {
-      const x = bb.x0 + (c + 0.5) * L / u.cores, cw = 5, cd = Math.min(6, u.D * 0.45);
-      const y0 = u.kind === 'galeri' ? bb.y1 - cd : (bb.y0 + bb.y1) / 2 - cd / 2;
-      cores.push([[x - cw / 2, y0], [x + cw / 2, y0], [x + cw / 2, y0 + cd], [x - cw / 2, y0 + cd]].map(F.toW));
-    }
+    coresOf(b, u).forEach((c) => cores.push(c.pts)); // 3B ile aynı çekirdekler
     if (u.kind === 'koridor') { const y = (bb.y0 + bb.y1) / 2; corr.push([F.toW([bb.x0, y - 0.9]), F.toW([bb.x1, y - 0.9])], [F.toW([bb.x0, y + 0.9]), F.toW([bb.x1, y + 0.9])]); }
     if (u.kind === 'galeri') corr.push([F.toW([bb.x0, bb.y1]), F.toW([bb.x1, bb.y1])]);
     return { walls: walls, cores: cores, corr: corr };
@@ -508,83 +537,118 @@
   /* ======================================================================
      OTOPARK
      ====================================================================== */
-  function parkDefaults() { return { kind: 'acik', layout: 'oto', angle: 90, sw: 2.5, sd: 5.0, aisle: 6.0, levels: 1, perSpot: 25 }; }
-  /* otomatik yerleşim: baskın yön ve en uzun kenarların yönleri × sıra düzeni (çift, çevre, tek) × açı (90/60/45)
-     denenir; en çok park yeri veren (eşitlikte 90° ve çift sıra) seçilir. Sonuç biçim ve ölçülere göre önbellekte. */
+  /* Açık otopark: öncelik parselde en çok araç. Varsayılan ölçüler yönetmelikteki en küçük değerlerdir
+     (90°: 2,5 × 5,0 m yer, 6,0 m manevra; paralel: 6,0 × 2,3 m, 3,5 m tek yön). Kullanıcı kapasiteyi bilerek
+     azaltan seçenekler ekleyebilir: kenar boşluğu, ağaç adası, engelli yeri, daha geniş yer, üst sınır. */
+  function parkDefaults() { return { kind: 'acik', layout: 'oto', angle: 90, sw: 2.5, sd: 5.0, aisle: 6.0, levels: 1, perSpot: 25, margin: 0, island: 0, acc: false, cap: 0 }; }
   const autoCache = new Map();
   function parkAuto(poly, p) {
-    const key = JSON.stringify([poly, p.sw, p.sd, p.aisle]);
+    const key = JSON.stringify([poly, p.sw, p.sd, p.aisle, p.margin, p.island, p.acc, p.cap]);
     const hit = autoCache.get(key);
     if (hit) return hit;
-    const dirs = [null], seen = [];
-    const edges = poly.map((a, i) => { const b = poly[(i + 1) % poly.length]; return { L: Math.hypot(b[0] - a[0], b[1] - a[1]), a: Math.atan2(b[1] - a[1], b[0] - a[0]) }; }).sort((x, y) => y.L - x.L).slice(0, 6);
-    edges.forEach((e) => { const a = ((e.a % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2); if (!seen.some((x) => Math.abs(x - a) < 0.035)) { seen.push(a); dirs.push(a, a + Math.PI / 2); } });
-    let best = null;
-    for (const rot of dirs) for (const lay of ['cift', 'cevre', 'tek']) for (const ang of [90, 60, 45]) {
-      const A = PARK_ANGLES[ang];
-      const q = Object.assign({}, p, { layout: lay, angle: ang, rot: rot, sd: ang === 90 ? p.sd : A.depth, aisle: ang === 90 ? Math.max(p.aisle, 6) : A.aisle });
-      const r = parkLayout(poly, q);
-      const score = r.count + (ang === 90 ? 0.3 : 0) + (lay === 'cift' ? 0.2 : 0);
-      if (!best || score > best.score) best = { score: score, r: r, lay: lay, ang: ang, rot: rot };
+    // aday yönler: kenar yönleri (+ dik) ve 15° adımlar
+    const dirs = [], add = (a) => { a = ((a % Math.PI) + Math.PI) % Math.PI; if (!dirs.some((x) => Math.min(Math.abs(x - a), Math.PI - Math.abs(x - a)) < 0.05)) dirs.push(a); };
+    poly.map((a, i) => { const b = poly[(i + 1) % poly.length]; return { L: Math.hypot(b[0] - a[0], b[1] - a[1]), a: Math.atan2(b[1] - a[1], b[0] - a[0]) }; })
+      .sort((x, y) => y.L - x.L).slice(0, 6).forEach((e) => { add(e.a); add(e.a + Math.PI / 2); });
+    for (let d = 0; d < 180; d += 15) add(d * Math.PI / 180);
+    const conf = (rot, lay, ang, phase) => { const A = PARK_ANGLES[ang]; return Object.assign({}, p, { layout: lay, angle: ang, rot: rot, phase: phase, cap: 0, sd: ang === 90 ? p.sd : A.depth, aisle: ang === 90 ? Math.max(p.aisle, 6) : A.aisle }); };
+    const score = (r, q) => r.count + (q.angle === 90 ? 0.3 : 0) + (q.layout === 'cift' ? 0.2 : 0) + (q.phase === 'orta' ? 0.05 : 0);
+    // 1. aşama: yön × düzen × açı (sıra artığı ortada)
+    const top = [];
+    for (const rot of dirs) for (const lay of ['cift', 'cevre', 'tek']) for (const ang of [90, 60, 45, 0]) {
+      const q = conf(rot, lay, ang, 'orta'), r = parkLayout(poly, q), sc = score(r, q);
+      top.push({ sc: sc, q: q, r: r });
     }
-    const A2 = PARK_ANGLES[best.ang];
-    const out = Object.assign({}, best.r, { auto: { layout: best.lay, angle: best.ang, rot: best.rot, sd: best.ang === 90 ? p.sd : A2.depth, aisle: best.ang === 90 ? Math.max(p.aisle, 6) : A2.aisle } });
+    top.sort((a, b) => b.sc - a.sc);
+    // 2. aşama: en iyi üç düzende artığın yeri (başta / sonda)
+    let best = top[0];
+    top.slice(0, 3).forEach((t) => ['bas', 'son'].forEach((ph) => { const q = Object.assign({}, t.q, { phase: ph }), r = parkLayout(poly, q), sc = score(r, q); if (sc > best.sc) best = { sc: sc, q: q, r: r }; }));
+    let r = best.r;
+    if (p.cap > 0 && r.count > p.cap) r = capSpots(r, p.cap);
+    const out = Object.assign({}, r, { auto: { layout: best.q.layout, angle: best.q.angle, rot: best.q.rot, phase: best.q.phase, sd: best.q.sd, aisle: best.q.aisle } });
     autoCache.set(key, out);
     if (autoCache.size > 200) autoCache.delete(autoCache.keys().next().value);
     return out;
   }
-  /* açık otopark yerleşimi: çokgenin yönlü çerçevesinde sıralar; tamamı alan içinde kalan park yerleri sayılır.
-     Dönen: { spots: [quad…], aisles: [rect…], count } */
+  function capSpots(r, cap) { return Object.assign({}, r, { spots: r.spots.slice(0, cap), acc: (r.acc || []).filter((i) => i < cap), count: Math.min(cap, r.count) }); }
+  /* tek düzen. Dönen: { spots: [dörtgen…], acc: [engelli yerlerinin sırası], islands: [dörtgen…], aisles, count } */
   function parkLayout(poly, o) {
     const p = Object.assign(parkDefaults(), o || {});
     if (p.layout === 'oto') return parkAuto(poly, p);
-    const a = PARK_ANGLES[p.angle] ? p.angle : 90;
-    const sd = Math.max(p.sd, a === 90 ? 4 : PARK_ANGLES[a].depth * 0.9), aisle = Math.max(p.aisle, PARK_ANGLES[a].aisle);
-    const F = G.frame(poly, p.rot == null ? undefined : p.rot), loc = G.ccw(F.loc), bb = F.bb;
-    const rad = a * Math.PI / 180, pitch = p.sw / Math.sin(rad), slant = a === 90 ? 0 : sd / Math.tan(rad);
-    const spots = [], aisles = [];
-    // y0'dan başlayan, yüzü "dir" yönüne (+1 yukarı, -1 aşağı) bakan bir park yeri sırası
+    let ring = poly;
+    if (p.margin > 0) { const r = G.inset(G.ccw(poly), p.margin); if (!r || r.length < 3 || G.area(r) < 10) return { spots: [], acc: [], islands: [], aisles: [], count: 0 }; ring = r; }
+    const a = PARK_ANGLES[p.angle] ? Number(p.angle) : 90, par = a === 0;
+    const sd = par ? Math.max(2.0, p.sw === 2.5 ? 2.3 : Math.min(p.sw, 3)) : Math.max(p.sd, a === 90 ? 4 : PARK_ANGLES[a].depth * 0.9);
+    const aisle = Math.max(p.aisle, PARK_ANGLES[a].aisle);
+    const F = G.frame(ring, p.rot == null ? undefined : p.rot), loc = G.ccw(F.loc), bb = F.bb;
+    const rad = a * Math.PI / 180, pitch = par ? 6.0 : p.sw / Math.sin(rad), slant = a === 90 || par ? 0 : sd / Math.tan(rad);
+    const spots = [], aisles = [], islands = [], rows = [];
+    let k = 0;
     function row(y0, dir) {
       const yA = dir > 0 ? y0 : y0 - sd, yB = dir > 0 ? y0 + sd : y0;
       // alan içinde kalan en geniş aralık: sıra ona ortalanır (kenarda yarım yer artığı kalmasın)
       let xs = bb.x0, xe = bb.x1;
       { const ins = (x) => G.inside([x, (yA + yB) / 2], loc); let a0 = null, best = null; for (let x = bb.x0; x <= bb.x1 + 1e-6; x += 0.5) { if (ins(x)) { if (a0 == null) a0 = x; } else if (a0 != null) { if (!best || x - a0 > best[1] - best[0]) best = [a0, x]; a0 = null; } } if (a0 != null && (!best || bb.x1 - a0 > best[1] - best[0])) best = [a0, bb.x1]; if (best) { const nn = Math.floor((best[1] - best[0] - slant) / pitch + 1e-6); if (nn > 0) { xs = best[0] + (best[1] - best[0] - slant - nn * pitch) / 2; xe = best[1]; } } }
+      const rw = [];
       for (let x = xs; x + pitch + slant <= xe + 1e-6; x += pitch) {
-        // açılı yer: paralelkenar (manevra yolu tarafı yA/yB'den hangisi ise oradan girilir)
         const off = slant;
         const q = dir > 0 ? [[x, yA], [x + pitch, yA], [x + pitch + off, yB], [x + off, yB]] : [[x + off, yA], [x + pitch + off, yA], [x + pitch, yB], [x, yB]];
-        // köşeler alanın kenarına tam oturabilir: sınama, park yerinin merkezine doğru 5 cm içeriden yapılır
         const cx = (q[0][0] + q[2][0]) / 2, cy = (q[0][1] + q[2][1]) / 2;
-        if (q.every((pt) => { const dx = cx - pt[0], dy = cy - pt[1], L = Math.hypot(dx, dy) || 1; return G.inside([pt[0] + dx / L * 0.05, pt[1] + dy / L * 0.05], loc); })) spots.push(q.map(F.toW));
+        if (!q.every((pt) => { const dx = cx - pt[0], dy = cy - pt[1], L = Math.hypot(dx, dy) || 1; return G.inside([pt[0] + dx / L * 0.05, pt[1] + dy / L * 0.05], loc); })) continue;
+        k++;
+        // ağaç adası: her "island" yerden sonra bir yer yeşil ada olur (sayaç sıralar boyunca sürer: oran her yönde aynı)
+        if (p.island > 0 && k % (p.island + 1) === 0) { islands.push(q.map(F.toW)); continue; }
+        rw.push(spots.length); spots.push(q.map(F.toW));
       }
+      if (rw.length) rows.push(rw);
     }
-    const mod2 = 2 * sd + aisle, mod1 = sd + aisle;
-    const H = bb.y1 - bb.y0;
+    const mod2 = 2 * sd + aisle, mod1 = sd + aisle, H = bb.y1 - bb.y0;
+    const ph = p.phase === 'bas' ? 0 : p.phase === 'son' ? 1 : 0.5;
     if (p.layout === 'tek') {
-      // uzun kenar boyunca tek sıra (dışarıdan girilir)
       row(bb.y0, 1);
     } else if (p.layout === 'cevre') {
-      // alt ve üst kenarda birer sıra, aradaki banda çift sıralar
+      // iki kenar sırası ortak bir manevra yoluna bakar; yer yoksa tek sıra (sıralar üst üste binmez)
+      if (H < sd + aisle) { row(bb.y0, 1); return finish(); }
+      if (H < 2 * sd + aisle) { row(bb.y0, 1); aisles.push(G.rect(bb.x0, bb.y0 + sd, bb.x1, bb.y1).map(F.toW)); return finish(); }
       row(bb.y0, 1); row(bb.y1, -1);
+      if (H < 2 * sd + 2 * aisle + 2 * sd) { aisles.push(G.rect(bb.x0, bb.y0 + sd, bb.x1, bb.y1 - sd).map(F.toW)); return finish(); }
       const inner0 = bb.y0 + sd + aisle, inner1 = bb.y1 - sd - aisle;
       aisles.push(G.rect(bb.x0, bb.y0 + sd, bb.x1, bb.y0 + sd + aisle).map(F.toW), G.rect(bb.x0, bb.y1 - sd - aisle, bb.x1, bb.y1 - sd).map(F.toW));
-      const n = Math.floor((inner1 - inner0) / (2 * sd + aisle) + 1e-6);
-      let y = inner0 + ((inner1 - inner0) - n * (2 * sd + aisle) + aisle) / 2;
-      for (let k = 0; k < n; k++) { row(y, 1); row(y + 2 * sd, -1); y += 2 * sd + aisle; }
+      const n = Math.floor((inner1 - inner0) / mod2 + 1e-6);
+      let y = inner0 + ((inner1 - inner0) - n * mod2 + aisle) * ph;
+      for (let i = 0; i < n; i++) { row(y, 1); row(y + 2 * sd, -1); y += mod2; }
     } else {
-      // çift sıra modülleri: yer | yol | yer
+      // çift sıra modülleri: yer | yol | yer ; artık bant yeterliyse tek sıra + yol
       const n = Math.max(0, Math.floor((H + 1e-6) / mod2));
-      const rest = H - n * mod2;
-      let y = bb.y0 + rest / 2;
-      for (let k = 0; k < n; k++) {
+      let rest = H - n * mod2;
+      const extra = rest >= mod1;
+      if (extra) rest -= mod1;
+      let y = bb.y0 + rest * ph;
+      if (extra && ph >= 0.5) { row(y + aisle, 1); aisles.push(G.rect(bb.x0, y, bb.x1, y + aisle).map(F.toW)); y += mod1; }
+      for (let i = 0; i < n; i++) {
         row(y, 1);
         aisles.push(G.rect(bb.x0, y + sd, bb.x1, y + sd + aisle).map(F.toW));
         row(y + 2 * sd + aisle, -1);
         y += mod2;
       }
-      if (rest >= mod1) { row(y, 1); aisles.push(G.rect(bb.x0, y + sd, bb.x1, y + sd + aisle).map(F.toW)); }
+      if (extra && ph < 0.5) { row(y, 1); aisles.push(G.rect(bb.x0, y + sd, bb.x1, y + sd + aisle).map(F.toW)); }
     }
-    return { spots: spots, aisles: aisles, count: spots.length };
+    return finish();
+    function finish() {
+    // engelli yerleri: her 50 yer için bir (en az 1); sıranın başındaki iki yer birleşip geniş yer olur
+    let acc = [];
+    if (p.acc && spots.length >= 2) {
+      const need = Math.max(1, Math.ceil(spots.length / 50)), drop = new Set();
+      for (const rw of rows) { if (acc.length >= need) break; if (rw.length < 2) continue; const i0 = rw[0], i1 = rw[1], A = spots[i0], B = spots[i1]; spots[i0] = [A[0], B[1], B[2], A[3]]; drop.add(i1); acc.push(i0); }
+      const map = []; let n2 = 0;
+      const kept = spots.filter((q, i) => { map[i] = drop.has(i) ? -1 : n2; if (!drop.has(i)) n2++; return !drop.has(i); });
+      acc = acc.map((i) => map[i]);
+      spots.length = 0; kept.forEach((q) => spots.push(q));
+    }
+    let r = { spots: spots, acc: acc, islands: islands, aisles: aisles, count: spots.length };
+    if (p.cap > 0 && r.count > p.cap) r = capSpots(r, p.cap);
+    return r;
+    }
   }
   function parkCount(o) {
     const p = Object.assign(parkDefaults(), o.park || {});
@@ -774,7 +838,7 @@
     G: G, UNIT_TYPES: UNIT_TYPES, FUNCS: FUNCS, TYPOLOGIES: TYPOLOGIES, TYPE_PLANS: TYPE_PLANS, PARK_ANGLES: PARK_ANGLES, PARK_TYPES: PARK_TYPES,
     genDefaults: genDefaults, targetsDefault: targetsDefault, typePlanDefaults: typePlanDefaults, parkDefaults: parkDefaults, noiseDefaults: noiseDefaults,
     subdivide: subdivide, placeOn: placeOn, generate: generate, unitsOf: unitsOf, planLines: planLines, barDims: barDims,
-    parkLayout: parkLayout, parkCount: parkCount, SHAPES: SHAPES, shapeAt: shapeAt, magnet: magnet, treeLine: treeLine, noiseAt: noiseAt, noiseDist: noiseDist,
+    parkLayout: parkLayout, parkCount: parkCount, coresOf: coresOf, CORE_MODS: CORE_MODS, SHAPES: SHAPES, shapeAt: shapeAt, magnet: magnet, treeLine: treeLine, noiseAt: noiseAt, noiseDist: noiseDist,
     heightOf: heightOf, stats: stats, statsIn: statsIn, checkTargets: checkTargets, snap: snap,
   };
 })();

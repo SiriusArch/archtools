@@ -411,6 +411,13 @@
     return L;
   }
   kent.dsnPark = parkL;
+  // bina çekirdekleri (tip planlıysa kaçış uzaklığına göre)
+  function coreOf(o) {
+    if (o.t !== 'bld') return [];
+    const u = o.lvl === 'detailed' ? D.unitsOf(o, Object.assign(D.typePlanDefaults(), o.tp || {}), P().targets.mix, D.UNIT_TYPES) : null;
+    return D.coresOf(o, u);
+  }
+  kent.dsnCores = coreOf;
   /* işlevler: hazır listeye kullanıcının tanımladıkları eklenir (project.kent.funcs) */
   function funcList() { return D.FUNCS.concat(P().funcs || []); }
   const funcOf = (id) => funcList().find((f) => f.id === id);
@@ -537,12 +544,15 @@
             const ux = (m1[0] - m0[0]) / len, uy = (m1[1] - m0[1]) / len, sz = 1.6;
             for (let t = 8; t < len - 4; t += 18) {
               const c0 = [m0[0] + ux * t, m0[1] + uy * t];
-              [1].concat(one ? [] : [-1]).forEach((sg) => { const tip = [c0[0] + ux * sz * sg, c0[1] + uy * sz * sg], bk = [c0[0] - ux * sz * sg, c0[1] - uy * sz * sg]; ar += path([[bk[0] - uy * sz, bk[1] + ux * sz], tip, [bk[0] + uy * sz, bk[1] - ux * sz]], R, false); });
+              const lane = one ? 0 : Math.hypot(a[3][0] - a[0][0], a[3][1] - a[0][1]) / 4; // çift yönde her şeride bir ok
+              [1].concat(one ? [] : [-1]).forEach((sg) => { const cc = [c0[0] - uy * lane * sg, c0[1] + ux * lane * sg], tip = [cc[0] + ux * sz * sg, cc[1] + uy * sz * sg], bk = [cc[0] - ux * sz * sg, cc[1] - uy * sz * sg]; ar += path([[bk[0] - uy * sz, bk[1] + ux * sz], tip, [bk[0] + uy * sz, bk[1] - ux * sz]], R, false); });
             }
           }
         });
         const sw = Math.max(0.7, Math.min(1.6, z.k * 0.12)).toFixed(2);
         out.push('<path d="' + d + '" class="kd-spot" stroke-width="' + sw + '"/>');
+        if (L.acc && L.acc.length) out.push('<path d="' + L.acc.map((i) => path(L.spots[i], R, true)).join('') + '" class="kd-acc"/>');
+        if (L.islands && L.islands.length) out.push('<path d="' + L.islands.map((q) => path(q, R, true)).join('') + '" class="kd-isl"/>');
         if (ax) out.push('<path d="' + ax + '" class="kd-aisle"/>');
         if (ar) out.push('<path d="' + ar + '" class="kd-arrow"/>');
       }
@@ -569,8 +579,9 @@
         let w = '';
         pl.walls.concat(pl.corr).forEach((s) => { w += path(s, R, false); });
         out.push('<path d="' + w + '" class="kd-plan"/>');
-        pl.cores.forEach((c) => out.push('<path d="' + path(c, R, true) + '" class="kd-core"/>'));
       }
+      // çekirdek modülleri: merdiven / asansör / ıslak hacim
+      if (k.cores && z.k > 0.9 && o.lvl !== 'context' && o.lvl !== 'volume') coreOf(o).forEach((c) => c.mods.forEach((md) => out.push('<path d="' + path(md.pts, R, true) + '" class="kd-cm ' + md.kind + '"/>')));
     });
     // ağaçlar
     const tr = (p, hgt, s) => { const q = toS(p, R), r = Math.max(2.5, (hgt || 8) * 0.35 * z.k); return '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="' + r.toFixed(1) + '" class="kd-tree' + (s ? ' sel' : '') + '"/>'; };
@@ -1744,6 +1755,8 @@
         heightOf: D.heightOf,
         parkSpots: (o) => { const L = parkL(o); return L ? L.spots : []; },
         treePts: (o) => D.treeLine(o.pts, o.spacing),
+        coresOf: K().cores ? coreOf : null,
+        parkIslands: (o) => { const L = parkL(o); return L ? L.islands || [] : []; },
       });
       rt.dsn3dKey = null; // bırakınca tam kurulum
       return;
@@ -1761,6 +1774,8 @@
         heightOf: D.heightOf,
         parkSpots: (o) => { const L = parkL(o); return L ? L.spots : []; },
         treePts: (o) => D.treeLine(o.pts, o.spacing),
+        coresOf: K().cores ? coreOf : null,
+        parkIslands: (o) => { const L = parkL(o); return L ? L.islands || [] : []; },
       });
       v.setSim(rt.simRes && rt.simRes.kind === k.sim.kind ? rt.simRes : null, of, (x) => (rt.simRes.kind === 'vsc' ? vscCol(x) : hoursCol(x, rt.simRes.max)));
     }

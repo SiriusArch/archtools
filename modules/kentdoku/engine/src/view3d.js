@@ -407,6 +407,29 @@ function roofGeo(o, base) {
   g.computeVertexNormals();
   return g;
 }
+const SLAB = 0.35;
+const CORE_COL = { stair: '#D8D6D0', lift: '#A9B3C2', wet: '#B5D3E4' };
+// halkayı d metre dışa (d < 0: içe) öteler (köşede gönye, en çok 3 kat)
+function offsetRing(r, d) {
+  let a2 = 0; for (let i = 0; i < r.length; i++) { const q = r[i], w = r[(i + 1) % r.length]; a2 += q[0] * w[1] - w[0] * q[1]; }
+  const sg = a2 > 0 ? 1 : -1, n = r.length, out = [];
+  for (let i = 0; i < n; i++) {
+    const p0 = r[(i + n - 1) % n], p1 = r[i], p2 = r[(i + 1) % n];
+    const e1 = [p1[0] - p0[0], p1[1] - p0[1]], e2 = [p2[0] - p1[0], p2[1] - p1[1]], l1 = Math.hypot(e1[0], e1[1]) || 1, l2 = Math.hypot(e2[0], e2[1]) || 1;
+    const n1 = [e1[1] / l1 * sg, -e1[0] / l1 * sg], n2 = [e2[1] / l2 * sg, -e2[0] / l2 * sg];
+    let mx = n1[0] + n2[0], my = n1[1] + n2[1]; const ml = Math.hypot(mx, my) || 1; mx /= ml; my /= ml;
+    const k = Math.min(3, 1 / Math.max(0.33, mx * n1[0] + my * n1[1]));
+    out.push([p1[0] + mx * d * k, p1[1] + my * d * k]);
+  }
+  return out;
+}
+// halka boyunca z..z+SLAB şerit (iki üçgen / kenar) → düz konum dizisine eklenir
+function bandQuads(r, z, out) {
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length], z1 = z + SLAB;
+    out.push(a[0], z, -a[1], b[0], z, -b[1], b[0], z1, -b[1], a[0], z, -a[1], b[0], z1, -b[1], a[0], z1, -a[1]);
+  }
+}
 function mat(color, o = {}) {
   return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.85, metalness: 0, side: THREE.DoubleSide }, o));
 }
@@ -472,8 +495,10 @@ function buildDesignNow(p) {
   const spotPts = [];
   objs.filter(o => o.t === 'parking').forEach(o => (p.parkSpots ? p.parkSpots(o) : []).forEach(q => { for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; spotPts.push(new THREE.Vector3(a[0], 0.6 + tz(a[0], a[1]), -a[1]), new THREE.Vector3(b[0], 0.6 + tz(b[0], b[1]), -b[1])); } }));
   if (spotPts.length) { const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(spotPts), new THREE.LineBasicMaterial({ color: 0xffffff })); l.name = 'Tasarim_ParkYeri'; dsnGroup.add(l); }
-  // binalar: her bina ayrı ağ (seçilebilir); kat çizgileri birleşik
-  const floorLines = [];
+  // otopark ağaç adaları: yeşil zemin
+  if (p.parkIslands) objs.filter(o => o.t === 'parking').forEach(o => p.parkIslands(o).forEach(q => { flatOne({ id: o.id, pts: q }, 0.2, '#8DB87A', 'Tasarim_Otopark_Ada', -8, 1); }));
+  // binalar: her bina ayrı ağ (seçilebilir); kat bantları birleşik
+  const bands = [];
   objs.filter(o => o.t === 'bld').forEach(o => {
     const f = Math.max(1, o.floors || 1), gh = o.gh || 4.5, fh = o.fh || 3.1, wallH = gh + (f - 1) * fh;
     const mp = [[o.pts.concat([o.pts[0]])].concat((o.holes || []).map(hh => hh.concat([hh[0]])))];
@@ -487,9 +512,19 @@ function buildDesignNow(p) {
       dsnGroup.add(tag(m, o));
     }
     if (o.roof && o.roof !== 'flat') { const m = new THREE.Mesh(roofGeo(o, wallH + z0), mat(col)); m.name = 'Tasarim_Cati'; m.castShadow = true; m.receiveShadow = true; dsnGroup.add(tag(m, o)); }
-    if (o.lvl !== 'volume' && o.lvl !== 'context') for (let k = 1; k < f; k++) { const z = z0 + gh + (k - 1) * fh; for (let i = 0; i < o.pts.length; i++) { const a = o.pts[i], b = o.pts[(i + 1) % o.pts.length]; floorLines.push(new THREE.Vector3(a[0], z, -a[1]), new THREE.Vector3(b[0], z, -b[1])); } }
+    // kat bantları (döşeme alınları): cephenin 8 cm dışında 0,35 m yüksekliğinde açık renkli şerit; düz çatıda parapet bandı da
+    if (o.lvl !== 'volume' && o.lvl !== 'context') {
+      const lv = []; for (let k = 1; k < f; k++) lv.push(z0 + gh + (k - 1) * fh);
+      if (!o.roof || o.roof === 'flat') lv.push(z0 + wallH - SLAB);
+      [o.pts].concat(o.holes || []).forEach((r, ri) => { const rr = offsetRing(r, ri === 0 ? 0.08 : -0.08); lv.forEach(z => bandQuads(rr, z, bands)); });
+    }
+    // çekirdek modülleri: çatıdan taşan merdiven / asansör kulesi ve tesisat şaftı (renkli, modüler)
+    if (p.coresOf) p.coresOf(o).forEach(c => c.mods.forEach(md => {
+      const rise = md.kind === 'lift' ? 3.8 : md.kind === 'stair' ? 3.2 : 1.4, top = z0 + wallH;
+      extrude([[md.pts.concat([md.pts[0]])]], top + rise, top - 0.05).forEach(g => { const m = new THREE.Mesh(g, mat(CORE_COL[md.kind] || '#D8D6D0', { side: THREE.FrontSide })); m.name = 'Tasarim_Cekirdek_' + md.kind; m.castShadow = true; m.receiveShadow = true; dsnGroup.add(tag(m, o)); });
+    }));
   });
-  if (floorLines.length) { const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(floorLines), new THREE.LineBasicMaterial({ color: 0x17181b, transparent: true, opacity: 0.35 })); l.name = 'Tasarim_KatCizgileri'; dsnGroup.add(l); }
+  if (bands.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(bands, 3)); g.computeVertexNormals(); const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0xf4f2ec, roughness: 0.9, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })); m.name = 'Tasarim_KatBantlari'; m.receiveShadow = true; dsnGroup.add(m); }
   // ağaçlar: nesne başına örnekli ağ (tek ağaç ve ağaç dizisi seçilebilir)
   const crown = new THREE.IcosahedronGeometry(1, 1), trunk = new THREE.CylinderGeometry(0.12, 0.18, 1, 6);
   objs.filter(o => o.t === 'tree' || o.t === 'treeline').forEach(o => {

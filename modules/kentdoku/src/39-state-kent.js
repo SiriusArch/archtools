@@ -31,7 +31,7 @@
     dtool: 'select',       // çizim aracı: select · pan · site · zone · bld · park · road · parking · tree · treeline · stat · demo
     sel: [],               // seçili nesne kimlikleri (bağlam binası: 'ctx:<i>')
     colorBy: 'func',       // binaları renklendir: func · floors · height · typ · lvl · none
-    labels: true, plans: true, snap: true, snapPx: 10, coords: false, keys: false,
+    labels: true, plans: true, cores: true, snap: true, snapPx: 10, coords: false, keys: false,
     noise: true,           // yol gürültü bantları
     bshape: 'serbest',     // bina aracının hazır biçimi (37-lib-kent-dsn.js SHAPES)
     terrain: true, exag: 1, contours: true, slope: false, // arazi: 3B kotlu zemin, düşey abartma, 2B eş yükselti eğrileri, eğim haritası
