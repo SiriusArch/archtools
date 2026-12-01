@@ -138,9 +138,9 @@ test('çekirdek: binanın içinde, kat sayısına göre asansör, elle sayı', (
   const lam = [[0, 0], [60, 0], [60, 14], [0, 14]];
   const c8 = D.coresOf(b(lam, 8));
   assert.equal(c8.length, 2);
-  assert.deepEqual(c8[0].mods.map((m) => m.kind), ['stair', 'lift', 'wet']);
+  assert.equal(JSON.stringify(c8[0].mods.map((m) => m.kind)), '["stair","lift","wet"]');
   for (const c of c8) for (const q of c.pts) assert.ok(G.inside(q, [[-0.01, -0.01], [60.01, -0.01], [60.01, 14.01], [-0.01, 14.01]]));
-  assert.deepEqual(D.coresOf(b(lam, 3))[0].mods.map((m) => m.kind), ['stair', 'wet']);
+  assert.equal(JSON.stringify(D.coresOf(b(lam, 3))[0].mods.map((m) => m.kind)), '["stair","wet"]');
   assert.equal(D.coresOf(b(lam, 8, { core: { n: 3 } })).length, 3);
   assert.equal(D.coresOf(b(lam, 8, { core: { n: -1 } })).length, 0);
   const A = D.shapeAt('avlu', [0, 0], 0, 0, 0), ca = D.coresOf(b(A.pts, 6, { holes: A.holes }));
