@@ -10893,8 +10893,9 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   function db() {
     if (!dbp) dbp = new Promise(function (res, rej) {
       try {
-        const r = window.indexedDB.open('archtools-kent', 1);
-        r.onupgradeneeded = function () { r.result.createObjectStore('ref'); };
+        // 1: referans görseller · 2: render galerisi
+        const r = window.indexedDB.open('archtools-kent', 2);
+        r.onupgradeneeded = function () { const d = r.result; if (!d.objectStoreNames.contains('ref')) d.createObjectStore('ref'); if (!d.objectStoreNames.contains('render')) d.createObjectStore('render'); };
         r.onsuccess = function () { res(r.result); };
         r.onerror = function () { rej(r.error); };
       } catch (e) { rej(e); }
@@ -10905,6 +10906,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     KD.imgs[id] = v;
     return db().then(function (d) { return new Promise(function (res) { const t = d.transaction('ref', 'readwrite'); t.objectStore('ref').put(v, id); t.oncomplete = res; t.onerror = res; }); }).catch(function () { /* depolama yoksa bellekte kalır */ });
   };
+  KD.db = db;
   // açılışta projedeki referans görselleri yükle
   KD.loadImgs = function (project) {
     const k = project && project.kent;
@@ -10958,7 +10960,8 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
     cmp: [], cmpBase: null, diff: false, // senaryo karşılaştırma
     sim: { kind: 'shadow', season: 'ilkbahar', m: 3, d: 20, h: 12, h0: 8, h1: 18, step: 0.5, tz: null, run: 0 },
     genMsg: null,          // son üretimin raporu
-    ai: { open: false, mode: 'ask', rev: 0 } // yapay zekâ asistanı paneli: açık mı, değişiklikler onaylı mı (ask) doğrudan mı (auto)
+    ai: { open: false, mode: 'ask', rev: 0 }, // yapay zekâ asistanı paneli: açık mı, değişiklikler onaylı mı (ask) doğrudan mı (auto)
+    rn: { open: false, style: 'gunduz', prompt: '', strength: 0.75, busy: false, view: null, cmp: false, rev: 0 } // render paneli
   };
 
   const SIZES = [100, 150, 200, 250, 300, 500, 750, 1000, 1500, 2000, 3000];
@@ -17456,6 +17459,189 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
 })();
 
 /* ==========================================================================
+   81-ctl-kent-render.js — 3B görünümden yapay zekâ render'ı (Stability AI · Structure)
+   --------------------------------------------------------------------------
+   • Görüntü: 3B tuvalin o anki karesi (saydam zemin açık gök rengine oturtulur), en uzun kenar 1536 px,
+     en-boy oranı 1:2,5–2,5:1 aralığına ortadan kırpılır, JPEG olarak /api/kent-render'a gider.
+   • Sonuçlar senaryo başına galeride tutulur (IndexedDB 'render'; otomatik kayda ve JSON'a girmez).
+     Her kayıt: { id, scen, ts, style, prompt, strength, seed, src, before } — before: gönderilen görüntü.
+   ========================================================================== */
+(function () {
+  const App = window.App;
+  const ctl = App.ctl;
+  const kent = App.kent;
+  const rt = kent.rt;
+  const KD = App.kentDesign;
+
+  const K = () => kent.of(App.store.get());
+  const scenId = () => KD.cur(KD.of(App.store.get().project)).id;
+  const RN = () => K().rn || {};
+  const setRn = (p) => ctl.kentSet({ rn: Object.assign({}, RN(), p, { rev: (RN().rev || 0) + 1 }) });
+
+  const R = (rt.renders = { list: [], loaded: false });
+  const ERR = {
+    render_unconfigured: 'Render bu sitede henüz yapılandırılmamış (sunucuda Stability AI anahtarı yok ya da kredisi bitmiş).',
+    store_unavailable: 'Render için ziyaretçi profili gerekiyor; bu sunucuda profil deposu kapalı.',
+    auth: 'Render için ziyaretçi profili gerekiyor. Sayfayı yenileyip profil formunu doldurun.',
+    rate: 'Render sınırına ulaşıldı (saatte / günde). Daha sonra yeniden deneyin.',
+    upstream_rate: 'Render hizmeti şu an yoğun. Bir dakika sonra yeniden deneyin.',
+    moderated: 'İstek render hizmetinin içerik denetimine takıldı (ücret alınmadı). Açıklamayı değiştirip deneyin.',
+    image: 'Görüntü alınamadı. 3B görünümü yeniden açıp deneyin.',
+    upstream_request: 'Render hizmeti isteği kabul etmedi (görüntü ölçüsü ya da açıklama). Pencereyi daha dengeli bir orana getirip deneyin.',
+    size: 'Görüntü çok büyük.',
+  };
+
+  /* ---------------- galeri deposu ---------------- */
+  function tx(mode, fn) {
+    return KD.db().then((d) => new Promise((res, rej) => { const t = d.transaction('render', mode); const r = fn(t.objectStore('render')); t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error); }));
+  }
+  function load() {
+    if (R.loaded) return Promise.resolve();
+    return tx('readonly', (s) => s.getAll()).then((all) => { R.list = (all || []).sort((a, b) => b.ts - a.ts); R.loaded = true; setRn({}); }).catch(() => { R.loaded = true; });
+  }
+  ctl.kentRenders = function () { load(); return R.list.filter((x) => x.scen === scenId()); };
+
+  /* ---------------- 3B görüntüsü ---------------- */
+  function capture() {
+    const v = rt.v3;
+    if (!v || !v.ready || !v.ready()) return Promise.reject(new Error('3B görünüm hazır değil.'));
+    const url = v.snapshot();
+    return new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = function () {
+        let w = im.width, h = im.height, sx = 0, sy = 0;
+        // oran sınırı 2,5: fazlası ortadan kırpılır
+        if (w / h > 2.5) { const nw = Math.round(h * 2.5); sx = Math.round((w - nw) / 2); w = nw; }
+        if (h / w > 2.5) { const nh = Math.round(w * 2.5); sy = Math.round((h - nh) / 2); h = nh; }
+        const sc = Math.min(1, 1536 / Math.max(w, h));
+        const cw = Math.max(64, Math.round(w * sc)), ch = Math.max(64, Math.round(h * sc));
+        const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        const c = cv.getContext('2d');
+        const g = c.createLinearGradient(0, 0, 0, ch); g.addColorStop(0, '#CFE0F2'); g.addColorStop(1, '#F1F3F5'); // açık gök
+        c.fillStyle = g; c.fillRect(0, 0, cw, ch);
+        c.drawImage(im, sx, sy, w, h, 0, 0, cw, ch);
+        res(cv.toDataURL('image/jpeg', 0.9));
+      };
+      im.onerror = () => rej(new Error('Görüntü alınamadı.'));
+      im.src = url;
+    });
+  }
+
+  /* ---------------- render ---------------- */
+  ctl.kentRender = function (again) {
+    const rn = RN();
+    if (rn.busy) return;
+    const k = K();
+    const go = () => {
+      setRn({ busy: true, err: null });
+      const src = again && again.before ? Promise.resolve(again.before) : capture();
+      src.then((before) => {
+        const c = App.visit && App.visit.cred ? App.visit.cred() : null;
+        const body = { image: before, prompt: again ? again.prompt : rn.prompt, style: again ? again.style : rn.style, strength: again ? again.strength : rn.strength };
+        if (c) { body.vid = c.vid; body.token = c.token; }
+        return fetch('/api/kent-render', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-AT': '1' }, body: JSON.stringify(body), credentials: 'same-origin', cache: 'no-store', referrerPolicy: 'no-referrer' })
+          .then((r) => r.json().then((j) => ({ status: r.status, j: j || {} }), () => ({ status: r.status, j: {} })))
+          .then((r) => {
+            if (r.status !== 200 || !r.j.ok) throw new Error(ERR[r.j.error] || 'Render alınamadı (' + (r.status || 'ağ') + ').');
+            const rec = { id: KD.uid('rn'), scen: scenId(), ts: Date.now(), style: body.style, prompt: body.prompt, strength: body.strength, seed: r.j.seed, src: r.j.image, before: before, filtered: !!r.j.filtered };
+            R.list.unshift(rec);
+            tx('readwrite', (s) => s.put(rec, rec.id)).catch(() => {});
+            setRn({ busy: false, view: rec.id, cmp: false });
+            if (rec.filtered) ctl.toast('Görselin bir kısmı içerik denetimi nedeniyle bulanıklaştırıldı.');
+          });
+      }).catch((e) => { setRn({ busy: false, err: (e && e.message) || 'Render alınamadı.' }); });
+    };
+    if (k.view !== 'model' && !(again && again.before)) { ctl.kentView('model'); setTimeout(go, 1200); } else go();
+  };
+  ctl.kentRenderDel = function (id) {
+    R.list = R.list.filter((x) => x.id !== id);
+    tx('readwrite', (s) => s.delete(id)).catch(() => {});
+    setRn({ view: RN().view === id ? null : RN().view });
+  };
+  ctl.kentRenderSet = setRn;
+  ctl.kentRenderToggle = function (on) {
+    const open = on == null ? !RN().open : !!on;
+    setRn({ open: open });
+    if (open) { load(); if (K().ai && K().ai.open) ctl.kentAiToggle(false); if (K().view !== 'model') ctl.kentView('model'); }
+  };
+  ctl.kentRenderSave = function (rec, which) {
+    const a = document.createElement('a');
+    a.href = which === 'before' ? rec.before : rec.src;
+    a.download = 'archtools_render_' + new Date(rec.ts).toISOString().slice(0, 16).replace(/[:T]/g, '-') + (which === 'before' ? '_once' : '') + '.jpg';
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+})();
+
+/* ==========================================================================
+   82-ui-kent-render.js — Render paneli ve görüntüleyici (glass)
+   Sağda yüzen kart: stil, açıklama, biçime bağlılık, "Bu görünümü render al", senaryonun galerisi.
+   Görüntüleyici: paftanın üstünde büyük görsel, önce / sonra, indir, aynı ayarla yeniden, sil.
+   ========================================================================== */
+(function () {
+  const App = window.App;
+  const h = App.h;
+  const ui = App.ui;
+  const kent = App.kent;
+  const rt = kent.rt;
+  const ctl = () => App.ctl;
+  const KR = (ui.kentRender = {});
+
+  const STYLES = [
+    ['gunduz', 'Gündüz'], ['aksam', 'Gün batımı'], ['bulutlu', 'Bulutlu'], ['kis', 'Kış'], ['gece', 'Gece'], ['maket', 'Beyaz maket'], ['suluboya', 'Suluboya'],
+  ];
+  const label = (id) => (STYLES.find((s) => s[0] === id) || [0, id])[1];
+  const when = (ts) => new Date(ts).toLocaleString('tr-TR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+  KR.button = function (state) {
+    const rn = kent.of(state).rn || {};
+    return { k: 'btn', label: 'Render', icon: 'image', pressed: !!rn.open, onclick: () => ctl().kentRenderToggle(), title: '3B görünümü yapay zekâ ile fotogerçekçi görsele çevir' };
+  };
+
+  KR.panel = function (state) {
+    const k = kent.of(state), rn = k.rn || {};
+    if (!rn.open) return null;
+    const c = ctl(), list = c.kentRenders();
+    const can3d = !!(rt.data || (App.kentDesign && App.kentDesign.cur(App.kentDesign.of(state.project)).objs.length));
+    return h('section', { class: 'ka-panel kr-panel', 'aria-label': 'Render' },
+      h('header', { class: 'ka-head' },
+        h('div', { class: 'ka-title' }, h('b', {}, 'Render'), h('span', {}, '3B görünümden fotogerçekçi görsel · Stability AI')),
+        h('button', { type: 'button', class: 'kd-x', 'aria-label': 'Kapat', onclick: () => c.kentRenderToggle(false) }, '×')),
+      h('div', { class: 'ka-list' },
+        h('p', { class: 'note' }, 'Kamerayı 3B görünümde ayarlayın; kütleler, yükseklikler ve bakış açısı korunur, malzeme, ışık ve peyzaj eklenir.'),
+        h('div', { class: 'kent-chips', role: 'group', 'aria-label': 'Render stili' }, STYLES.map((s) => h('button', { key: s[0], type: 'button', class: 'sgm-b kent-chip' + (rn.style === s[0] ? ' on' : ''), 'aria-pressed': String(rn.style === s[0]), onclick: () => c.kentRenderSet({ style: s[0] }) }, s[1]))),
+        h('textarea', { class: 'inp kr-prompt', rows: 3, maxlength: 600, value: rn.prompt || '', keep: true, placeholder: 'İsteğe bağlı: cepheler tuğla ve ahşap, meydanda pazar tezgâhları, yaz akşamı…', 'aria-label': 'Render açıklaması', onchange: (e) => c.kentRenderSet({ prompt: e.target.value.slice(0, 600) }), onkeydown: (e) => e.stopPropagation() }),
+        ui.range({ id: 'kr-str', label: 'Biçime bağlılık', value: Math.round((rn.strength || 0.75) * 100), min: 30, max: 95, step: 5, text: '%' + Math.round((rn.strength || 0.75) * 100), onchange: (v) => c.kentRenderSet({ strength: v / 100 }), hint: 'Yüksek: kütleler aynen korunur. Düşük: model daha serbest yorumlar.' }),
+        ui.btn(rn.busy ? 'Render alınıyor…' : 'Bu görünümü render al', { icon: 'image', cls: 'btn-primary btn-wide', onclick: () => c.kentRender(), disabled: !!rn.busy || !can3d }),
+        !can3d ? h('p', { class: 'note warn' }, 'Önce paftayı oluşturun ya da tasarım çizin.') : null,
+        rn.busy ? h('div', { class: 'ka-think' }, h('i', {}), h('i', {}), h('i', {}), 'Görsel üretiliyor; genellikle 10–20 saniye sürer.') : null,
+        rn.err ? h('div', { class: 'ka-err', role: 'alert' }, rn.err) : null,
+        h('h3', { class: 'kr-h' }, 'Bu senaryonun renderları', h('span', { class: 'count mono' }, String(list.length))),
+        list.length ? h('div', { class: 'kr-grid' }, list.map((r) => h('button', { key: r.id, type: 'button', class: 'kr-th' + (rn.view === r.id ? ' on' : ''), title: label(r.style) + ' · ' + when(r.ts) + (r.prompt ? ' · ' + r.prompt : ''), onclick: () => c.kentRenderSet({ view: r.id, cmp: false }) },
+          h('img', { src: r.src, alt: label(r.style) + ' render, ' + when(r.ts), loading: 'lazy' }), h('span', {}, label(r.style)))))
+          : h('p', { class: 'note' }, 'Henüz render yok. Her render bu senaryoya kaydedilir (yalnızca bu tarayıcıda).')),
+      h('p', { class: 'ka-foot' }, 'Görsel yapay zekâ ile üretilir; ayrıntılar tasarımın birebir karşılığı değildir. Görüntü ve açıklama üretim için Stability AI\'a gönderilir.'));
+  };
+
+  // büyük görüntüleyici (paftanın üstünde)
+  KR.viewer = function (state) {
+    const rn = kent.of(state).rn || {};
+    if (!rn.open || !rn.view) return null;
+    const c = ctl(), rec = (rt.renders && rt.renders.list || []).find((x) => x.id === rn.view);
+    if (!rec) return null;
+    return h('div', { class: 'kr-view', role: 'dialog', 'aria-label': 'Render görüntüleyici' },
+      h('div', { class: 'kr-img' }, h('img', { src: rn.cmp ? rec.before : rec.src, alt: rn.cmp ? 'Render öncesi 3B görünüm' : 'Render' }),
+        h('span', { class: 'kr-tag' }, rn.cmp ? 'Önce · 3B görünüm' : 'Sonra · ' + label(rec.style))),
+      h('div', { class: 'kr-bar' },
+        ui.segmented({ label: 'Karşılaştır', value: rn.cmp ? 'once' : 'sonra', options: [{ v: 'once', label: 'Önce' }, { v: 'sonra', label: 'Sonra' }], onchange: (v) => c.kentRenderSet({ cmp: v === 'once' }) }),
+        ui.btn('İndir', { icon: 'download', onclick: () => c.kentRenderSave(rec, rn.cmp ? 'before' : 'after') }),
+        ui.btn('Yeniden üret', { icon: 'reset', onclick: () => c.kentRender(rec), disabled: !!rn.busy, title: 'Aynı görünüm ve ayarlarla yeni bir varyasyon' }),
+        ui.btn('Sil', { icon: 'trash', onclick: () => c.kentRenderDel(rec.id) }),
+        ui.btn('Kapat', { onclick: () => c.kentRenderSet({ view: null }) })),
+      rec.prompt ? h('p', { class: 'kr-cap' }, rec.prompt) : null);
+  };
+})();
+
+/* ==========================================================================
    83-ui-kent-ai.js — Kent Dokusu planlama asistanı paneli (glass)
    Paftanın sağında yüzen sohbet kartı: iletiler, araç adımları, onay kartları, kip seçimi
    ("Onay iste" / "Doğrudan uygula"), örnek istekler. Yanıt metni HTML olarak yorumlanmaz:
@@ -17911,7 +18097,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
   };
   ctl.kentAiStop = function () { if (AI.ctrl) AI.ctrl.abort(); if (AI.wait) AI.wait('no'); };
   ctl.kentAiClear = function () { if (AI.busy) return; AI.msgs = []; AI.items = []; bump(); };
-  ctl.kentAiToggle = function (on) { const a = K().ai || {}; setK({ ai: Object.assign({}, a, { open: on == null ? !a.open : !!on }) }); };
+  ctl.kentAiToggle = function (on) { const a = K().ai || {}, open = on == null ? !a.open : !!on; setK({ ai: Object.assign({}, a, { open: open }) }); if (open && K().rn && K().rn.open && ctl.kentRenderToggle) ctl.kentRenderToggle(false); };
   ctl.kentAiMode = function (m) { setK({ ai: Object.assign({}, K().ai, { mode: m }) }); };
 
   // test için
@@ -18624,6 +18810,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
       view === 'tasarim' && ui.kentDsn ? h('div', { key: 'kv-dsn-ui', class: 'kd-ui' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
       view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.legend(state)) : null,
       ui.kentAi ? h('div', { key: 'kv-ai', class: 'ka-wrap' }, ui.kentAi.panel(state)) : null,
+      ui.kentRender ? h('div', { key: 'kv-rn', class: 'ka-wrap' }, ui.kentRender.viewer(state), ui.kentRender.panel(state)) : null,
       overlay);
 
     const m = has ? rt.data.meta : null;
@@ -18652,6 +18839,7 @@ window.App.config = {"modules":["islev","kat","kent"],"api":{"visit":"/api/v"},"
         { k: 'sep' },
         { k: 'btn', label: 'Dışa aktar', icon: 'download', onclick: () => c.kentSet({ tab: 'aktar' }), disabled: !has, title: 'SVG, PDF, PNG, DXF, OBJ, SketchUp, STL, GeoJSON' },
         ui.kentAi ? ui.kentAi.button(state) : null,
+        ui.kentRender ? ui.kentRender.button(state) : null,
       ],
     });
   };

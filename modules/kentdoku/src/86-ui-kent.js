@@ -215,6 +215,7 @@
       view === 'tasarim' && ui.kentDsn ? h('div', { key: 'kv-dsn-ui', class: 'kd-ui' }, ui.kentDsn.palette(state), ui.kentDsn.hint(state), ui.kentDsn.legend(state), ui.kentDsn.keys(state)) : null,
       view === 'model' && ui.kentDsn ? h('div', { key: 'kv-3d-ui', class: 'kd-ui kd-ui-3d' }, ui.kentDsn.legend(state)) : null,
       ui.kentAi ? h('div', { key: 'kv-ai', class: 'ka-wrap' }, ui.kentAi.panel(state)) : null,
+      ui.kentRender ? h('div', { key: 'kv-rn', class: 'ka-wrap' }, ui.kentRender.viewer(state), ui.kentRender.panel(state)) : null,
       overlay);
 
     const m = has ? rt.data.meta : null;
@@ -243,6 +244,7 @@
         { k: 'sep' },
         { k: 'btn', label: 'Dışa aktar', icon: 'download', onclick: () => c.kentSet({ tab: 'aktar' }), disabled: !has, title: 'SVG, PDF, PNG, DXF, OBJ, SketchUp, STL, GeoJSON' },
         ui.kentAi ? ui.kentAi.button(state) : null,
+        ui.kentRender ? ui.kentRender.button(state) : null,
       ],
     });
   };

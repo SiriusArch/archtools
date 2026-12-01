@@ -363,7 +363,7 @@
   };
   ctl.kentAiStop = function () { if (AI.ctrl) AI.ctrl.abort(); if (AI.wait) AI.wait('no'); };
   ctl.kentAiClear = function () { if (AI.busy) return; AI.msgs = []; AI.items = []; bump(); };
-  ctl.kentAiToggle = function (on) { const a = K().ai || {}; setK({ ai: Object.assign({}, a, { open: on == null ? !a.open : !!on }) }); };
+  ctl.kentAiToggle = function (on) { const a = K().ai || {}, open = on == null ? !a.open : !!on; setK({ ai: Object.assign({}, a, { open: open }) }); if (open && K().rn && K().rn.open && ctl.kentRenderToggle) ctl.kentRenderToggle(false); };
   ctl.kentAiMode = function (m) { setK({ ai: Object.assign({}, K().ai, { mode: m }) }); };
 
   // test için

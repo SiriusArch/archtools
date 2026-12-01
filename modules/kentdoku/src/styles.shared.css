@@ -392,3 +392,21 @@
 .ka-in textarea { resize: none; min-height: 52px; max-height: 140px; border-radius: 18px; font: 500 13px/1.45 var(--f-body); padding: 10px 14px; }
 .ka-foot { margin: 0; font: 500 10.5px/1.4 var(--f-body); color: var(--ink-3); }
 @media (max-width: 1023px) { .ka-panel { left: 10px; right: 10px; top: 10px; bottom: 10px; width: auto; } }
+
+/* Render paneli ve görüntüleyici (82-ui-kent-render.js) */
+.kr-prompt { resize: none; border-radius: 18px; font: 500 13px/1.45 var(--f-body); padding: 10px 14px; }
+.kr-h { display: flex; justify-content: space-between; align-items: center; margin: 8px 2px 0; font: 700 12.5px var(--f-body); color: var(--ink); }
+.kr-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.kr-th { position: relative; padding: 0; border: 0; border-radius: 16px; overflow: hidden; aspect-ratio: 4 / 3; background: var(--inset-bg); box-shadow: var(--raise-sm); cursor: pointer; }
+.kr-th img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.kr-th span { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 99px; background: var(--glass-2); font: 700 10.5px var(--f-body); color: var(--ink); }
+.kr-th.on { box-shadow: 0 0 0 2px var(--ink), var(--raise-sm); }
+.kr-th:focus-visible { outline: 2px solid var(--ink-3); outline-offset: 2px; }
+.kr-view { pointer-events: auto; position: absolute; left: 14px; top: 14px; bottom: 14px; right: calc(min(390px, 100% - 28px) + 28px); display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 28px; background: var(--glass-2); border: 1px solid var(--stroke); box-shadow: var(--raise); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); }
+.kr-img { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; border-radius: 20px; overflow: hidden; background: var(--inset-bg); }
+.kr-img img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+.kr-tag { position: absolute; left: 10px; top: 10px; padding: 4px 10px; border-radius: 99px; background: var(--glass-2); font: 700 11.5px var(--f-body); color: var(--ink); box-shadow: var(--raise-sm); }
+.kr-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.kr-cap { margin: 0 4px; font: 500 12px/1.4 var(--f-body); color: var(--ink-2); }
+@media (max-width: 1023px) { .kr-view { right: 10px; left: 10px; top: 10px; bottom: 10px; z-index: 2; } }
+.ka-list > * { flex-shrink: 0; }

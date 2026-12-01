@@ -41,6 +41,18 @@ Asistan Claude API'yi (`claude-opus-5-5`) kullanır; çağrılar **sizin Anthrop
 - Yerel deneme: `ANTHROPIC_API_KEY=… KENT_AI_OPEN=1 node tools/dev-server.mjs` (profil deposu olmadan; yalnızca yerelde kullanın).
 - Asistan iletileri ve tasarım verisini Anthropic'e gönderir; aydınlatma metninde (4. bölüm) belirtilmiştir.
 
+## 2c. Kent Dokusu render'ı (isteğe bağlı, ücretli)
+3B görünümü fotogerçekçi görsele çevirir: Stability AI · Stable Image Control **Structure** (kütle ve bakış açısını korur). Her başarılı render **5 Stability kredisi**; başarısız üretim ücretsizdir. Çağrılar sizin Stability hesabınızdan düşer.
+
+| Değişken | Anlamı | Zorunlu |
+|---|---|---|
+| `STABILITY_API_KEY` | [platform.stability.ai](https://platform.stability.ai/account/keys) → API Keys. Tanımlanmazsa render kapalıdır. | render için evet |
+| `KENT_RENDER_PER_HOUR` · `KENT_RENDER_PER_DAY` | ziyaretçi başına render sınırı (varsayılan 10 / saat, 30 / gün) | hayır |
+| `KENT_RENDER_DAILY` | site geneli günlük render sınırı (varsayılan 300) | hayır |
+
+- Asistan gibi ziyaretçi profili gerektirir; yerelde `STABILITY_API_KEY=… KENT_AI_OPEN=1 node tools/dev-server.mjs`.
+- Görüntü ve açıklama Stability AI'a gönderilir; aydınlatma metninde (4. bölüm) belirtilmiştir. Üretilen görseller yalnızca kullanıcının tarayıcısında (IndexedDB) durur.
+
 ## 3. Yayın
 `main` dalına gönderince Vercel yeniden yayınlar. `public/` klasörü depodadır (derleme adımı yok); kaynak değiştirdiyseniz önce `python3 build.py` çalıştırıp `public/` değişikliklerini de ekleyin.
 

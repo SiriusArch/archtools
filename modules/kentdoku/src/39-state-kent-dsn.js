@@ -113,8 +113,9 @@
   function db() {
     if (!dbp) dbp = new Promise(function (res, rej) {
       try {
-        const r = window.indexedDB.open('archtools-kent', 1);
-        r.onupgradeneeded = function () { r.result.createObjectStore('ref'); };
+        // 1: referans görseller · 2: render galerisi
+        const r = window.indexedDB.open('archtools-kent', 2);
+        r.onupgradeneeded = function () { const d = r.result; if (!d.objectStoreNames.contains('ref')) d.createObjectStore('ref'); if (!d.objectStoreNames.contains('render')) d.createObjectStore('render'); };
         r.onsuccess = function () { res(r.result); };
         r.onerror = function () { rej(r.error); };
       } catch (e) { rej(e); }
@@ -125,6 +126,7 @@
     KD.imgs[id] = v;
     return db().then(function (d) { return new Promise(function (res) { const t = d.transaction('ref', 'readwrite'); t.objectStore('ref').put(v, id); t.oncomplete = res; t.onerror = res; }); }).catch(function () { /* depolama yoksa bellekte kalır */ });
   };
+  KD.db = db;
   // açılışta projedeki referans görselleri yükle
   KD.loadImgs = function (project) {
     const k = project && project.kent;
