@@ -34,6 +34,7 @@ import scriptcontext as sc
 
 # ----------------------------------------------------------------- ayarlar --
 KATMAN_KOK = "OLCEKLI_CIZIM"
+SON_RAPOR = [""]          # calistir() sonunda mesaj kutusunda gosterilir
 OLCEKLER = [20, 50, 100, 200, 500, 1000]
 PAFTA_W, PAFTA_H = 420.0, 297.0          # A3 yatay, mm
 PAFTA_KENAR = 10.0                       # mm
@@ -867,18 +868,19 @@ def main():
         ids = rs.NormalObjects() or []
     ids = [i for i in ids if not rs.ObjectLayer(i).startswith(KATMAN_KOK)]
     if not ids:
-        print("Cizilecek nesne yok.")
+        SON_RAPOR[0] = "Cizilecek nesne yok (secim bos ya da tum nesneler gizli/kilitli)."
         return
 
     breps = breplere_cevir(ids, uyarilar)
     if not breps:
-        print("Secimde kati/yuzey/mesh bulunamadi.")
+        SON_RAPOR[0] = "Secimde kati/yuzey/mesh bulunamadi.\n" + "\n".join(uyarilar)
         return
     bb_model = kutu(breps)
     zemin = bb_model.Min.Z
 
     olcek = rs.GetInteger("Pafta olcegi  1/", 50, 1, 5000)
     if olcek is None:
+        SON_RAPOR[0] = "Iptal edildi."
         return
     kotlar = rs.GetString("Plan kesim kotlari (m, zemine gore, virgulle; bos = plan yok)", "1.2")
     gorunus = rs.GetString("Gorunusler: G=Guney K=Kuzey D=Dogu B=Bati (bos = yok)", "GKDB")
@@ -931,7 +933,7 @@ def main():
             isler.append((ad, yon, rg.Vector3d.ZAxis, None))
 
     if not isler:
-        print("Uretilecek cizim secilmedi.")
+        SON_RAPOR[0] = "Uretilecek cizim secilmedi (plan kotu, gorunus ya da kesit girilmedi)."
         return
 
     bosluk = max(bb_model.Diagonal.Length * 0.25, m_to_model(2.0))
@@ -956,7 +958,29 @@ def main():
         ", ".join(seviye_metni((z - zemin) / m_to_model(1.0)) for z in baglam["kotlar"])))
     for u in uyarilar:
         print("  ! " + u)
+    SON_RAPOR[0] = "{} cizim uretildi. Modelin sagina bakin; Layout sekmeleri acildi.\n\n{}".format(
+        uretilen, "\n".join("! " + u for u in uyarilar) or "Uyari yok.")
 
 
-if __name__ == "__main__":
-    main()
+def calistir():
+    """Her durumda gorunur geri bildirim verir (Rhino 8'de cikti bazen
+    yalnizca ScriptEditor konsoluna duser)."""
+    import traceback
+    print("Olcekli cizim betigi basladi (surum 3).")
+    try:
+        main()
+    except Exception:
+        hata = traceback.format_exc()
+        print(hata)
+        try:
+            Rhino.UI.Dialogs.ShowMessage("Olcekli cizim HATA:\n\n" + hata, "Olcekli cizim")
+        except Exception:
+            rs.MessageBox("Olcekli cizim HATA:\n\n" + hata, 0, "Olcekli cizim")
+        return
+    try:
+        Rhino.UI.Dialogs.ShowMessage(SON_RAPOR[0] or "Bitti.", "Olcekli cizim")
+    except Exception:
+        rs.MessageBox(SON_RAPOR[0] or "Bitti.", 0, "Olcekli cizim")
+
+
+calistir()
