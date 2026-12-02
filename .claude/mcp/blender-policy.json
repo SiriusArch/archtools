@@ -1,0 +1,6 @@
+{
+  "transports": ["headless"],
+  "allow_python": true,
+  "allow_inline_code": true,
+  "output_roots": ["/home/user/archtools", "/tmp"]
+}
