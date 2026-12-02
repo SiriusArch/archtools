@@ -7,6 +7,9 @@ Secilen 3B modelden su cizimleri uretir:
   * PLAN      : verilen kotlarda yatay kesit (kesilen elemanlar kalin + siyah tarama)
   * KESIT     : iki noktayla tanimlanan dusey kesit (A-A, B-B ...)
   * GORUNUS   : Guney / Kuzey / Dogu / Bati cepheleri
+  * ISARETLER : olcu zincirleri (cm), aks cizgileri + balonlar (1,2,3 / A,B,C),
+                kot isaretleri (doseme ustleri otomatik bulunur), planlarda
+                kesit hatlari ve kat kotu
 Her cizim modelin saginda 1:1 boyutta 2B cizgi olarak olusturulur ve
 her biri icin olcekli bir A3 Layout (pafta) acilir (1/50 varsayilan; cizim
 sigmazsa otomatik olarak 1/100, 1/200 ... secilir).
@@ -36,12 +39,16 @@ PAFTA_W, PAFTA_H = 420.0, 297.0          # A3 yatay, mm
 PAFTA_KENAR = 10.0                       # mm
 BASLIK_YUKSEKLIK = 22.0                  # mm (alt bant)
 
-# ad: (kalem kalinligi mm, renk RGB)
+# ad: (kalem kalinligi mm, renk RGB, cizgi tipi)
 KALEMLER = {
-    "Kesilen": (0.50, (0, 0, 0)),
-    "Gorunen": (0.18, (70, 70, 70)),
-    "Tarama":  (0.00, (30, 30, 30)),
-    "Yazi":    (0.18, (0, 0, 0)),
+    "Kesilen":     (0.50, (0, 0, 0), None),
+    "Gorunen":     (0.18, (70, 70, 70), None),
+    "Tarama":      (0.00, (30, 30, 30), None),
+    "Yazi":        (0.18, (0, 0, 0), None),
+    "Olcu":        (0.13, (0, 0, 0), None),
+    "Aks":         (0.13, (180, 0, 0), "Center"),
+    "Kot":         (0.18, (0, 0, 0), None),
+    "Kesit hatti": (0.35, (0, 0, 0), "DashDot"),
 }
 
 doc = sc.doc
@@ -58,7 +65,26 @@ def m_to_model(m):
     return m * Rhino.RhinoMath.UnitScale(Rhino.UnitSystem.Meters, doc.ModelUnitSystem)
 
 
-def katman(yol, renk=(0, 0, 0), kalinlik=0.0):
+def cizgi_tipi(ad):
+    if not ad:
+        return -1
+    for isim in (ad, "Center", "Dashed"):
+        try:
+            lt = doc.Linetypes.FindName(isim)
+            if lt is not None:
+                return lt.Index
+        except Exception:
+            pass
+        try:
+            i = doc.Linetypes.Find(isim)
+            if i >= 0:
+                return i
+        except Exception:
+            pass
+    return -1
+
+
+def katman(yol, renk=(0, 0, 0), kalinlik=0.0, tip=None):
     """'A::B::C' yolundaki katmani (yoksa olusturarak) dondurur."""
     idx = doc.Layers.FindByFullPath(yol, -1)
     if idx >= 0:
@@ -77,6 +103,9 @@ def katman(yol, renk=(0, 0, 0), kalinlik=0.0):
             if i == len(parcalar) - 1:
                 L.Color = System.Drawing.Color.FromArgb(renk[0], renk[1], renk[2])
                 L.PlotWeight = kalinlik
+                lt = cizgi_tipi(tip)
+                if lt >= 0:
+                    L.LinetypeIndex = lt
             idx = doc.Layers.Add(L)
         ust_id = doc.Layers[idx].Id
     return idx
@@ -84,8 +113,8 @@ def katman(yol, renk=(0, 0, 0), kalinlik=0.0):
 
 def cizim_katmanlari(cizim_adi):
     out = {}
-    for ad, (kalinlik, renk) in KALEMLER.items():
-        out[ad] = katman(KATMAN_KOK + "::" + cizim_adi + "::" + ad, renk, kalinlik)
+    for ad, (kalinlik, renk, tip) in KALEMLER.items():
+        out[ad] = katman(KATMAN_KOK + "::" + cizim_adi + "::" + ad, renk, kalinlik, tip)
     return out
 
 
@@ -288,14 +317,19 @@ def solid_tarama_indeksi():
 
 
 # ---------------------------------------------------------------- yazilar ---
-def yazi_nesnesi(metin, nokta, yukseklik):
+def yazi_nesnesi(metin, nokta, yukseklik, ortala=False):
     try:
         te = rg.TextEntity.Create(metin, rg.Plane(nokta, rg.Vector3d.ZAxis),
                                   doc.DimStyles.Current, False, 0, 0)
         te.TextHeight = yukseklik
-        return te
     except Exception:
         return None
+    if ortala:
+        try:
+            te.Justification = rd.TextJustification.MiddleCenter
+        except Exception:
+            pass
+    return te
 
 
 def sayfaya_ekle(sayfa, geo, layer_idx):
@@ -358,9 +392,347 @@ def pafta_olustur(ad, bb, olcek_istenen, kat):
     return sayfa, olcek
 
 
+# ------------------------------------------------- olcu / aks / kot isaretleri --
+def olcu_stili(olcek):
+    """Kagitta 2 mm yazi, egik cizgi (tick) ok, cm cinsinden olcu."""
+    ad = "OLCEKLI 1-{}".format(olcek)
+    try:
+        ds = doc.DimStyles.FindName(ad)
+        if ds is not None:
+            return ds
+    except Exception:
+        pass
+    ds = rd.DimensionStyle()
+    ds.Name = ad
+    ayarlar = [
+        ("TextHeight", mm_to_model(2.0)),
+        ("ArrowLength", mm_to_model(1.5)),
+        ("ExtensionLineExtension", mm_to_model(1.5)),
+        ("ExtensionLineOffset", mm_to_model(1.0)),
+        ("TextGap", mm_to_model(0.8)),
+        ("DimensionScale", float(olcek)),
+        ("LengthResolution", 0),
+    ]
+    for alan, deger in ayarlar:
+        try:
+            setattr(ds, alan, deger)
+        except Exception:
+            pass
+    try:
+        tick = rd.DimensionStyle.ArrowType.Tick
+        ds.ArrowType1 = tick
+        ds.ArrowType2 = tick
+    except Exception:
+        pass
+    try:   # olculeri cm yaz (Turkiye'deki uygulama projesi alisikanligi)
+        ds.DimensionLengthDisplay = rd.DimensionStyle.LengthDisplay.Centimeters
+    except Exception:
+        pass
+    idx = doc.DimStyles.Add(ds, False)
+    if idx < 0:
+        return doc.DimStyles.Current
+    return doc.DimStyles[idx]
+
+
+def birlestir(degerler, esik):
+    """Birbirine 'esik'ten yakin degerleri tek degerde toplar (sirali dondurur)."""
+    out = []
+    for d in sorted(degerler):
+        if out and d - out[-1] < esik:
+            continue
+        out.append(d)
+    return out
+
+
+def koseler(egri):
+    noktalar = []
+    try:
+        parcalar = egri.DuplicateSegments()
+    except Exception:
+        parcalar = None
+    if not parcalar:
+        parcalar = [egri]
+    for p in parcalar:
+        noktalar.append(p.PointAtStart)
+        noktalar.append(p.PointAtEnd)
+    return noktalar
+
+
+def seviye_metni(h_m):
+    if abs(h_m) < 0.005:
+        return u"±0.00"
+    return "{:+.2f}".format(h_m)
+
+
+def akslari_bul(breps, zemin, bb_model):
+    """1.20 m'de yatay kesit alir; ince uzun kesitler (duvar) ve kucuk kareler
+    (kolon) eksenlerinden aks cikarir. Bulamazsa bina dis kenarlarini kullanir."""
+    duz = rg.Plane(rg.Point3d(0, 0, zemin + m_to_model(1.2)), rg.Vector3d.ZAxis)
+    xs, ys = [], []
+    ince, kolon, uzun = m_to_model(0.6), m_to_model(1.0), m_to_model(1.5)
+    for c in kesit_egrileri(breps, duz):
+        if not c.IsClosed:
+            continue
+        b = c.GetBoundingBox(True)
+        w, h = b.Max.X - b.Min.X, b.Max.Y - b.Min.Y
+        cx, cy = (b.Min.X + b.Max.X) / 2.0, (b.Min.Y + b.Max.Y) / 2.0
+        if w <= kolon and h <= kolon:
+            xs.append(cx)
+            ys.append(cy)
+        elif w <= ince and h >= max(2 * w, uzun):
+            xs.append(cx)
+        elif h <= ince and w >= max(2 * h, uzun):
+            ys.append(cy)
+    birles = m_to_model(0.3)
+    xs, ys = birlestir(xs, birles), birlestir(ys, birles)
+    if len(xs) < 2:
+        xs = [bb_model.Min.X, bb_model.Max.X]
+    if len(ys) < 2:
+        ys = [bb_model.Min.Y, bb_model.Max.Y]
+    return xs, ys
+
+
+def akslari_oku(metin, baslangic, otomatik):
+    """'5,5,4' -> baslangic, +5, +10, +14 (m). 'oto' -> otomatik, 'yok' -> []."""
+    metin = (metin or "oto").strip().lower()
+    if metin in ("", "oto", "otomatik"):
+        return otomatik
+    if metin in ("yok", "-", "0"):
+        return []
+    out = [baslangic]
+    for p in metin.replace(";", ",").split(","):
+        p = p.strip()
+        if not p:
+            continue
+        try:
+            out.append(out[-1] + m_to_model(float(p)))
+        except ValueError:
+            pass
+    return out
+
+
+def kotlari_bul(breps, zemin, ust):
+    """Yukari bakan, 2 m2'den buyuk yatay yuzleri (doseme ustleri) kot sayar."""
+    zs = [zemin, ust]
+    esik = m_to_model(1.0) ** 2 * 2.0
+    for b in breps:
+        for f in b.Faces:
+            try:
+                if not f.IsPlanar(TOL):
+                    continue
+                ok, pl = f.TryGetPlane(TOL)
+                if not ok:
+                    continue
+                n = rg.Vector3d(pl.Normal)
+                if f.OrientationIsReversed:
+                    n.Reverse()
+                if n.Z < 0.999:
+                    continue
+                amp = rg.AreaMassProperties.Compute(f.DuplicateFace(False))
+                if amp is not None and amp.Area >= esik:
+                    zs.append(pl.OriginZ)
+            except Exception:
+                continue
+    return birlestir(zs, m_to_model(0.10))
+
+
+class Isaretleyici(object):
+    """Bir cizime olcu, aks, kot ve kesit hatti ekler."""
+
+    def __init__(self, ad, kat, grup, olcek, donustur, bb):
+        self.ad, self.kat, self.grup = ad, kat, grup
+        self.s = mm_to_model(float(olcek))          # kagitta 1 mm, model biriminde
+        self.ds = olcu_stili(olcek)
+        self.donustur = donustur
+        self.bb = rg.BoundingBox(bb.Min, bb.Max)    # cizgilerin kutusu
+        self.toplam = rg.BoundingBox(bb.Min, bb.Max)  # isaretlerle buyuyen kutu
+
+    # -- temel ekleme
+    def _ekle(self, geo, katman_adi):
+        if geo is None:
+            return
+        a = nitelik(self.kat[katman_adi])
+        if isinstance(geo, rg.TextEntity):
+            gid = doc.Objects.AddText(geo, a)
+        elif isinstance(geo, rg.LinearDimension):
+            gid = doc.Objects.AddLinearDimension(geo, a)
+        else:
+            gid = doc.Objects.Add(geo, a)
+        if gid != System.Guid.Empty:
+            doc.Groups.AddToGroup(self.grup, gid)
+            try:
+                self.toplam.Union(geo.GetBoundingBox(True))
+            except Exception:
+                pass
+
+    def cizgi(self, a, b, katman_adi):
+        self._ekle(rg.LineCurve(a, b), katman_adi)
+
+    def yazi(self, metin, nokta, yukseklik_mm, katman_adi, ortala=True):
+        te = yazi_nesnesi(metin, nokta, yukseklik_mm * self.s, ortala)
+        self._ekle(te, katman_adi)
+
+    def olcu(self, p1, p2, cizgi_noktasi):
+        try:
+            d = rg.LinearDimension.Create(rg.AnnotationType.Aligned, self.ds, rg.Plane.WorldXY,
+                                          rg.Vector3d.XAxis, p1, p2, cizgi_noktasi, 0.0)
+            self._ekle(d, "Olcu")
+        except Exception:
+            try:
+                gid = rs.AddLinearDimension(p1, p2, cizgi_noktasi)
+                if gid:
+                    rs.ObjectLayer(gid, doc.Layers[self.kat["Olcu"]].FullPath)
+                    doc.Groups.AddToGroup(self.grup, gid)
+            except Exception:
+                pass
+
+    def zincir_yatay(self, xs, y_tabani, y_cizgi):
+        esik = m_to_model(0.05)
+        xs = birlestir(xs, esik)
+        for i in range(len(xs) - 1):
+            p1 = rg.Point3d(xs[i], y_tabani, 0)
+            p2 = rg.Point3d(xs[i + 1], y_tabani, 0)
+            self.olcu(p1, p2, rg.Point3d((xs[i] + xs[i + 1]) / 2.0, y_cizgi, 0))
+
+    def zincir_dusey(self, ys, x_tabani, x_cizgi):
+        esik = m_to_model(0.05)
+        ys = birlestir(ys, esik)
+        for i in range(len(ys) - 1):
+            p1 = rg.Point3d(x_tabani, ys[i], 0)
+            p2 = rg.Point3d(x_tabani, ys[i + 1], 0)
+            self.olcu(p1, p2, rg.Point3d(x_cizgi, (ys[i] + ys[i + 1]) / 2.0, 0))
+
+    # -- aks balonu
+    def aks(self, a, b, balon_merkez, etiket):
+        self.cizgi(a, b, "Aks")
+        r = 4.0 * self.s
+        self._ekle(rg.Circle(balon_merkez, r).ToNurbsCurve(), "Aks")
+        self.yazi(etiket, balon_merkez, 3.0, "Aks")
+
+    # -- kot isareti (kesit / gorunus): ucgen + cizgi + yazi
+    def kot_dusey(self, y, h_m):
+        s = self.s
+        x = self.bb.Max.X + 10 * s
+        self.cizgi(rg.Point3d(self.bb.Max.X + 2 * s, y, 0), rg.Point3d(x + 14 * s, y, 0), "Kot")
+        pl = rg.Polyline()
+        for px, py in ((x, y), (x - 1.5 * s, y + 2.5 * s), (x + 1.5 * s, y + 2.5 * s), (x, y)):
+            pl.Add(px, py, 0)
+        self._ekle(pl.ToNurbsCurve(), "Kot")
+        self.yazi(seviye_metni(h_m), rg.Point3d(x + 2.5 * s, y + 1.2 * s, 0), 2.5, "Kot", False)
+
+    # -- kot isareti (plan): cerceveli yazi
+    def kot_plan(self, nokta, h_m):
+        s = self.s
+        metin = seviye_metni(h_m)
+        w, h = (len(metin) * 1.8 + 3) * s, 5 * s
+        kutu_ = rg.Rectangle3d(rg.Plane(nokta, rg.Vector3d.ZAxis), rg.Interval(-w / 2, w / 2),
+                               rg.Interval(-h / 2, h / 2)).ToNurbsCurve()
+        self._ekle(kutu_, "Kot")
+        self.yazi(metin, nokta, 2.5, "Kot")
+
+
+def isaretle_plan(isr, kesilen, aks_x, aks_y, zemin, kotlar, kesme_z, kesit_hatlari):
+    s, bb = isr.s, isr.bb
+    z0 = zemin
+
+    # akslar (dunya -> cizim)
+    ax = [(i, isr.donustur(rg.Point3d(x, 0, z0)).X) for i, x in enumerate(aks_x)]
+    ay = [(i, isr.donustur(rg.Point3d(0, y, z0)).Y) for i, y in enumerate(aks_y)]
+
+    # olcu zincirleri: alt (X) ve sol (Y)
+    noktalar = []
+    for c in kesilen:
+        noktalar.extend(koseler(c))
+    xs = [p.X for p in noktalar] or [bb.Min.X, bb.Max.X]
+    ys = [p.Y for p in noktalar] or [bb.Min.Y, bb.Max.Y]
+    alt, sol = bb.Min.Y - 2 * s, bb.Min.X - 2 * s
+    isr.zincir_yatay(xs, alt, bb.Min.Y - 8 * s)
+    isr.zincir_dusey(ys, sol, bb.Min.X - 8 * s)
+    if len(ax) >= 2:
+        isr.zincir_yatay([v for _, v in ax], alt, bb.Min.Y - 15 * s)
+    if len(ay) >= 2:
+        isr.zincir_dusey([v for _, v in ay], sol, bb.Min.X - 15 * s)
+    isr.zincir_yatay([min(xs), max(xs)], alt, bb.Min.Y - 22 * s)
+    isr.zincir_dusey([min(ys), max(ys)], sol, bb.Min.X - 22 * s)
+
+    # aks cizgileri ve balonlar (ust ve sag)
+    for i, x in ax:
+        ust = bb.Max.Y + 8 * s
+        isr.aks(rg.Point3d(x, bb.Min.Y - 3 * s, 0), rg.Point3d(x, ust, 0),
+                rg.Point3d(x, ust + 4 * s, 0), str(i + 1))
+    for i, y in ay:
+        sag = bb.Max.X + 8 * s
+        isr.aks(rg.Point3d(bb.Min.X - 3 * s, y, 0), rg.Point3d(sag, y, 0),
+                rg.Point3d(sag + 4 * s, y, 0), "ABCDEFGHIJKLMNOPRSTUVYZ"[i % 23])
+
+    # kat kotu: kesim kotunun altindaki en yakin doseme
+    alt_kotlar = [z for z in kotlar if z <= kesme_z + TOL]
+    doseme = max(alt_kotlar) if alt_kotlar else zemin
+    isr.kot_plan(rg.Point3d(bb.Min.X + 12 * s, bb.Min.Y + 6 * s, 0),
+                 (doseme - zemin) / m_to_model(1.0))
+
+    # kesit hatlari
+    for harf, p1, p2, n in kesit_hatlari:
+        a = isr.donustur(rg.Point3d(p1.X, p1.Y, z0))
+        b = isr.donustur(rg.Point3d(p2.X, p2.Y, z0))
+        yon = isr.donustur(rg.Point3d(p1.X + n.X, p1.Y + n.Y, z0)) - a
+        yon.Unitize()
+        isr.cizgi(a, b, "Kesit hatti")
+        for uc in (a, b):
+            ok_ucu = uc + yon * (6 * s)
+            isr.cizgi(uc, ok_ucu, "Kesit hatti")
+            isr.yazi(harf, ok_ucu + yon * (3 * s), 3.5, "Kesit hatti")
+
+
+def isaretle_dusey(isr, aks_x, aks_y, zemin, kotlar, duzlem, bb_model):
+    s, bb = isr.s, isr.bb
+    merkez = bb_model.Center
+
+    # kotlar: sag tarafta isaret, sol tarafta kat yukseklikleri zinciri
+    ys = []
+    for z in kotlar:
+        y = isr.donustur(rg.Point3d(merkez.X, merkez.Y, z)).Y
+        ys.append(y)
+        isr.kot_dusey(y, (z - zemin) / m_to_model(1.0))
+    if len(ys) >= 2:
+        sol = bb.Min.X - 2 * s
+        isr.zincir_dusey(ys, sol, bb.Min.X - 8 * s)
+        isr.zincir_dusey([min(ys), max(ys)], sol, bb.Min.X - 15 * s)
+
+    # akslar: cizim duzlemini kesen akslar
+    R = bb_model.Diagonal.Length * 2.0
+    bulunan = []
+    for i, x in enumerate(aks_x):
+        hat = rg.Line(rg.Point3d(x, merkez.Y - R, zemin), rg.Point3d(x, merkez.Y + R, zemin))
+        bulunan.append((str(i + 1), hat))
+    for i, y in enumerate(aks_y):
+        hat = rg.Line(rg.Point3d(merkez.X - R, y, zemin), rg.Point3d(merkez.X + R, y, zemin))
+        bulunan.append(("ABCDEFGHIJKLMNOPRSTUVYZ"[i % 23], hat))
+
+    xs = []
+    for etiket, hat in bulunan:
+        yon = hat.Direction
+        yon.Unitize()
+        nn = duzlem.Normal
+        if abs(yon.X * nn.X + yon.Y * nn.Y + yon.Z * nn.Z) < 0.05:   # aks duzleme paralel
+            continue
+        ok, t = rg.Intersect.Intersection.LinePlane(hat, duzlem)
+        if not ok:
+            continue
+        x = isr.donustur(hat.PointAt(t)).X
+        if x < bb.Min.X - 2 * s or x > bb.Max.X + 2 * s:
+            continue
+        xs.append(x)
+        ust = bb.Max.Y + 8 * s
+        isr.aks(rg.Point3d(x, bb.Min.Y - 3 * s, 0), rg.Point3d(x, ust, 0),
+                rg.Point3d(x, ust + 4 * s, 0), etiket)
+    if len(xs) >= 2:
+        isr.zincir_yatay(xs, bb.Min.Y - 2 * s, bb.Min.Y - 8 * s)
+
+
 # --------------------------------------------------------------- tek cizim --
-def cizim_uret(ad, breps, yon, yukari, kesme_duzlemi, konum, olcek, uyarilar):
-    """Bir plan / kesit / gorunus uretir; (yerlesim kutusu, sayfa) dondurur."""
+def cizim_uret(ad, breps, yon, yukari, kesme_duzlemi, konum, olcek, uyarilar, baglam):
+    """Bir plan / kesit / gorunus uretir; yerlesim kutusunu dondurur."""
     if kesme_duzlemi is not None:
         govde = kes(breps, kesme_duzlemi)
         kesitler = kesit_egrileri(breps, kesme_duzlemi)
@@ -389,6 +761,15 @@ def cizim_uret(ad, breps, yon, yukari, kesme_duzlemi, konum, olcek, uyarilar):
         c.Transform(tasi)
     bb.Transform(tasi)
 
+    duzle = rg.Transform.PlanarProjection(rg.Plane.WorldXY)
+
+    def donustur(p):
+        q = rg.Point3d(p)
+        q.Transform(hld.WorldToHiddenLine)
+        q.Transform(duzle)
+        q.Transform(tasi)
+        return q
+
     kat = cizim_katmanlari(ad)
     grup = doc.Groups.Add(ad)
 
@@ -411,19 +792,36 @@ def cizim_uret(ad, breps, yon, yukari, kesme_duzlemi, konum, olcek, uyarilar):
         except Exception as e:
             uyarilar.append("{}: tarama eklenemedi ({}).".format(ad, e))
 
-    # model alanindaki baslik (paftadaki 5 mm'ye denk)
-    te = yazi_nesnesi(ad, rg.Point3d(bb.Min.X, bb.Min.Y - mm_to_model(10.0 * olcek), 0),
-                      mm_to_model(4.0 * olcek))
+    # olcu, aks, kot, kesit hatti
+    isr = Isaretleyici(ad, kat, grup, olcek, donustur, bb)
+    try:
+        if abs(yon.Z) > 0.9:   # plan
+            isaretle_plan(isr, kesilen, baglam["aks_x"], baglam["aks_y"], baglam["zemin"],
+                          baglam["kotlar"], kesme_duzlemi.OriginZ, baglam["kesit_hatlari"])
+        else:
+            duzlem = kesme_duzlemi
+            if duzlem is None:
+                duzlem = rg.Plane(baglam["bb_model"].Center, yon)
+            isaretle_dusey(isr, baglam["aks_x"], baglam["aks_y"], baglam["zemin"],
+                           baglam["kotlar"], duzlem, baglam["bb_model"])
+    except Exception as e:
+        uyarilar.append("{}: isaretler eklenirken hata ({}).".format(ad, e))
+    bb_tum = isr.toplam
+
+    # model alanindaki baslik (paftada 4 mm)
+    te = yazi_nesnesi(ad, rg.Point3d(bb_tum.Min.X, bb_tum.Min.Y - 8 * isr.s, 0), 4.0 * isr.s)
     if te is not None:
         tid = doc.Objects.AddText(te, nitelik(kat["Yazi"]))
         if tid != System.Guid.Empty:
             doc.Groups.AddToGroup(grup, tid)
+            bb_tum.Union(te.GetBoundingBox(True))
 
-    sayfa, gercek_olcek = pafta_olustur(ad, bb, olcek, kat)
+    sayfa, gercek_olcek = pafta_olustur(ad, bb_tum, olcek, kat)
     if gercek_olcek != olcek:
-        uyarilar.append("{}: A3'e sigmadigi icin 1/{} yerine 1/{} kullanildi.".format(
-            ad, olcek, gercek_olcek))
-    return bb
+        uyarilar.append("{}: A3'e sigmadigi icin pafta 1/{} yapildi; olcu yazilari 1/{} "
+                        "boyutunda kaldi, gerekirse betigi 1/{} ile yeniden calistir.".format(
+                            ad, gercek_olcek, olcek, gercek_olcek))
+    return bb_tum
 
 
 # ------------------------------------------------------------------- akis ---
@@ -448,7 +846,7 @@ def kullanicidan_kesitler():
         n.Unitize()
         if (p3.X - p1.X) * n.X + (p3.Y - p1.Y) * n.Y < 0:
             n.Reverse()
-        kesitler.append(("KESIT {h}-{h}".format(h=h), rg.Point3d(p1.X, p1.Y, 0), n))
+        kesitler.append((h, rg.Point3d(p1.X, p1.Y, 0), rg.Point3d(p2.X, p2.Y, 0), n))
         try:
             k = katman(KATMAN_KOK + "::Kesit hatlari", (200, 0, 0), 0.35)
             doc.Objects.AddLine(rg.Line(p1, p2), nitelik(k))
@@ -484,7 +882,22 @@ def main():
         return
     kotlar = rs.GetString("Plan kesim kotlari (m, zemine gore, virgulle; bos = plan yok)", "1.2")
     gorunus = rs.GetString("Gorunusler: G=Guney K=Kuzey D=Dogu B=Bati (bos = yok)", "GKDB")
+    aks_x_metin = rs.GetString("Dusey akslar 1,2,3: bina sol kenarindan araliklar "
+                               "(m, orn 5,5,4) | oto | yok", "oto")
+    aks_y_metin = rs.GetString("Yatay akslar A,B,C: bina alt kenarindan araliklar "
+                               "(m, orn 6,6) | oto | yok", "oto")
     kesitler = kullanicidan_kesitler()
+
+    Rhino.RhinoApp.SetCommandPrompt("Akslar ve kotlar bulunuyor...")
+    oto_x, oto_y = akslari_bul(breps, zemin, bb_model)
+    baglam = {
+        "aks_x": akslari_oku(aks_x_metin, bb_model.Min.X, oto_x),
+        "aks_y": akslari_oku(aks_y_metin, bb_model.Min.Y, oto_y),
+        "kotlar": kotlari_bul(breps, zemin, bb_model.Max.Z),
+        "zemin": zemin,
+        "bb_model": bb_model,
+        "kesit_hatlari": [(h, p1, p2, n) for h, p1, p2, n in kesitler],
+    }
 
     isler = []   # (ad, yon, yukari, kesme_duzlemi)
     for parca in (kotlar or "").replace(";", ",").split(","):
@@ -500,11 +913,11 @@ def main():
         duzlem = rg.Plane(rg.Point3d(0, 0, z), rg.Vector3d.ZAxis)   # ustu atilir
         isler.append(("PLAN {:+.2f}".format(h), rg.Vector3d(0, 0, -1), rg.Vector3d.YAxis, duzlem))
 
-    for ad, nokta, n in kesitler:
+    for h, p1, p2, n in kesitler:
         ters_n = rg.Vector3d(n)
         ters_n.Reverse()
-        duzlem = rg.Plane(nokta, ters_n)                             # bakana yakin taraf atilir
-        isler.append((ad, n, rg.Vector3d.ZAxis, duzlem))
+        duzlem = rg.Plane(p1, ters_n)                                # bakana yakin taraf atilir
+        isler.append(("KESIT {h}-{h}".format(h=h), n, rg.Vector3d.ZAxis, duzlem))
 
     yonler = {
         "G": ("GUNEY GORUNUS", rg.Vector3d(0, 1, 0)),
@@ -529,7 +942,7 @@ def main():
     try:
         for ad, yon, yukari, duzlem in isler:
             Rhino.RhinoApp.SetCommandPrompt("Hesaplaniyor: {}".format(ad))
-            bb = cizim_uret(ad, breps, yon, yukari, duzlem, konum, olcek, uyarilar)
+            bb = cizim_uret(ad, breps, yon, yukari, duzlem, konum, olcek, uyarilar, baglam)
             if bb is not None:
                 uretilen += 1
                 konum = rg.Point3d(bb.Max.X + bosluk, konum.Y, 0)
@@ -538,6 +951,9 @@ def main():
 
     doc.Views.Redraw()
     print("{} cizim uretildi; Layout sekmelerinde A3 paftalar acildi.".format(uretilen))
+    print("Akslar: {} dusey, {} yatay | Kotlar: {}".format(
+        len(baglam["aks_x"]), len(baglam["aks_y"]),
+        ", ".join(seviye_metni((z - zemin) / m_to_model(1.0)) for z in baglam["kotlar"])))
     for u in uyarilar:
         print("  ! " + u)
 
