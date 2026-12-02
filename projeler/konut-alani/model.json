@@ -1,0 +1,68 @@
+{
+  "proje": "KONUT ALANI",
+  "kaynak": "kaynak/sketchup_yuzler.json",
+  "birim": "mm",
+  "kuzey": "+Y (varsayim: SketchUp kirmizi-yesil eksenleri, yesil eksen kuzey)",
+  "sifir_kotu": "Zemin ust yuzu z=0 -> +-0.00",
+  "tasarim_katmanlari": [
+    "Tasarim_Binalar",
+    "Tasarim_Binalar_2"
+  ],
+  "cevre_katmanlari": [
+    "Binalar"
+  ],
+  "kesitler": {
+    "A": {
+      "eksen": "y",
+      "deger": 0,
+      "bakis": 1,
+      "aralik": [
+        -25000,
+        25000
+      ],
+      "aciklama": "dogu-bati, kuzeye bakis"
+    },
+    "B": {
+      "eksen": "x",
+      "deger": -10000,
+      "bakis": 1,
+      "aralik": [
+        -25000,
+        25000
+      ],
+      "aciklama": "kuzey-guney, doguya bakis"
+    }
+  },
+  "gorunusler": {
+    "GUNEY": {
+      "eksen": "y",
+      "deger": -24500,
+      "bakis": 1,
+      "aralik": [
+        -25000,
+        25000
+      ]
+    },
+    "DOGU": {
+      "eksen": "x",
+      "deger": 18500,
+      "bakis": -1,
+      "aralik": [
+        -25000,
+        25000
+      ]
+    }
+  },
+  "vaziyet": {
+    "olcek": 500,
+    "kirp": [
+      -72500,
+      -58000,
+      72500,
+      58000
+    ]
+  },
+  "kesit_olcek": 200,
+  "tarih": "02.12.2026",
+  "surum": "v1"
+}

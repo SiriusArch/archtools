@@ -7,3 +7,8 @@
 
 ## Sürümler
 - v1: Kütle kontrol görünümleri (`uret_gorunum.py`, Blender Cycles CPU ve Freestyle): kuşbakışı (`kutle_kus.png`) ve tepeden (`kutle_ust.png`).
+- v1 (devam): Kullanıcı dört çıktıyı onayladı.
+  - `paftalar.pdf`: V-01 vaziyet 1/500; K-01 kesitler A-A ve B-B 1/200; G-01 güney ve doğu görünüşleri 1/200. Her çizimin DXF'i ayrı dosyada (mm, 1:1, katmanlı). Üretim: `python3 uret.py`.
+  - `aksonometri.png`: siyah beyaz, tasarım binaları gri. Üretim: `blender -b --factory-startup --python uret_gorunum.py -- <png> akso`.
+  - `render_rendershop_kus.jpg`: RenderShop render'ı (10 kredi; altlık `kutle_kus.png`). Bu 1024 px'lik önizleme kopyası; 2K asıl görsel RenderShop projesinde. Render öndeki mevcut büyük binayı yola çevirdi, yani geometriyi birebir korumadı.
+- Varsayımlar: kuzey +Y yönü; ±0.00 zemin üstü; avlu yüzeyi +0.04 olarak modellenmiş, planda ±0.00 yazıldı. Binalar yalnızca kütle olduğu için kat, aks ve pencere gösterilmedi.

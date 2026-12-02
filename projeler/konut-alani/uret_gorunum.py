@@ -26,6 +26,11 @@ RENKLER = {  # (R, G, B) 0-1
     "Tasarim_Binalar_2": (0.92, 0.70, 0.50),
 }
 
+if KAMERA == "akso":  # siyah beyaz: tasarim acik gri, gerisi beyaz
+    RENKLER = {k: (1.0, 1.0, 1.0) for k in RENKLER}
+    RENKLER["Tasarim_Binalar"] = RENKLER["Tasarim_Binalar_2"] = (0.22, 0.22, 0.22)
+    RENKLER["Yollar"] = (0.7, 0.7, 0.7)
+
 veri = json.load(open(os.path.join(KOK, "kaynak", "sketchup_yuzler.json"), encoding="utf-8"))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -81,6 +86,7 @@ konumlar = {
     "kus": Vector((70.0, -85.0, 60.0)),
     "ust": Vector((0.0, 0.0, 220.0)),
     "goz": Vector((35.0, -48.0, 1.7)),
+    "akso": Vector((-1.0, 0.0, 4.0)) + Vector((1, -1, 1.15)).normalized() * 300,
 }
 kam_veri = bpy.data.cameras.new("Kamera")
 kam_veri.lens = {"kus": 40, "ust": 50, "goz": 24}.get(KAMERA, 40)
@@ -88,6 +94,9 @@ kam_veri.clip_end = 2000
 if KAMERA == "ust":
     kam_veri.type = "ORTHO"
     kam_veri.ortho_scale = 175
+if KAMERA == "akso":
+    kam_veri.type = "ORTHO"
+    kam_veri.ortho_scale = 100
 kam = bpy.data.objects.new("Kamera", kam_veri)
 sahne.collection.objects.link(kam)
 kam.location = konumlar.get(KAMERA, konumlar["kus"])
@@ -114,17 +123,27 @@ for m in bpy.data.materials:
     m.node_tree.nodes["Principled BSDF"].inputs["Base Color"].default_value = m.diffuse_color
     m.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.9
 sahne.render.use_freestyle = True
-sahne.render.line_thickness = 0.8
+sahne.render.line_thickness = 1.1 if KAMERA == "akso" else 0.8
 ls = sahne.view_layers[0].freestyle_settings.linesets.new("Kenar")
 ls.select_by_visibility = True; ls.select_crease = False
-cizgi = bpy.data.linestyles.new("Cizgi"); cizgi.color = (0.12, 0.12, 0.12)
+cizgi = bpy.data.linestyles.new("Cizgi"); cizgi.color = (0, 0, 0) if KAMERA == "akso" else (0.12, 0.12, 0.12)
 for l in sahne.view_layers[0].freestyle_settings.linesets:
     l.linestyle = cizgi
 sahne.view_settings.view_transform = "Standard"
 sahne.render.resolution_x = 1920
 sahne.render.resolution_y = 1280
-sahne.render.film_transparent = False
+sahne.render.film_transparent = KAMERA == "akso"
 sahne.render.filepath = CIKTI
 os.makedirs(os.path.dirname(CIKTI), exist_ok=True)
 bpy.ops.render.render(write_still=True)
+if KAMERA == "akso":  # saydam arka plani beyaza bas
+    img = bpy.data.images.load(CIKTI)
+    px = list(img.pixels)
+    for q in range(0, len(px), 4):
+        a = px[q + 3]
+        for c in range(3):
+            px[q + c] = px[q + c] * a + (1 - a)
+        px[q + 3] = 1.0
+    img.pixels = px
+    img.save()
 print("KAYDEDILDI", CIKTI)
