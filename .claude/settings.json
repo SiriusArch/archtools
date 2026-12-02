@@ -1,4 +1,28 @@
 {
+  "permissions": {
+    "allow": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "WebFetch",
+      "WebSearch",
+      "mcp__Trimble_SketchUp",
+      "mcp__rayondesign",
+      "mcp__rendershop",
+      "mcp__Canva",
+      "mcp__build123d",
+      "mcp__ifc",
+      "mcp__rhino3dm",
+      "mcp__dxf",
+      "mcp__blender",
+      "mcp__myarchitectai",
+      "mcp__replicate",
+      "mcp__rea"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {
