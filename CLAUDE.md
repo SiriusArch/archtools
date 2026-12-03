@@ -86,3 +86,4 @@ projeler/<proje-adi>/
 - Kullanıcı Windows ve Rhino kullanıyor; düzenlenebilir çıktı olarak DXF ve .3dm değerli.
 - Benzer işlerde araçların karşılaştırmalı sunulmasını istiyor.
 - İlk iş plandır. Kesit ve görünüş yerini kullanıcı etkileşimli plan üzerinde "Paint'te çizer gibi" seçer. Plandan kesit ve görünüşe, oradan 3B modele gidilir.
+- Sunum kalitesi ArchDaily'deki ödüllü projeler gibi olmalı: siyah poche, ince kalem hiyerarşisi, açık gri tefriş, kesit ve görünüşte insan ve ağaç siluetleri, temiz pafta düzeni.

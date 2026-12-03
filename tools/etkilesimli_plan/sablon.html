@@ -127,7 +127,16 @@ function planCiz() {
     const t = f.m === "t";
     s += `<path d="${yol(f.o)}${f.i.map(yol).join("")}" fill="${t ? "#fff" : "#dcdcdc"}" stroke="${t ? "#111" : "#8a8a8a"}" stroke-width="${t ? 1.6 : .6}" vector-effect="non-scaling-stroke" fill-rule="evenodd"/>`;
   }
+  if (V.zemin) {  // zemin kat yerlesimi: tefris, merdiven, aciklik, siyah duvar
+    const Z = V.zemin, p = (r, a) => `<path d="${yol(r.o)}${r.i.map(yol).join("")}" ${a} vector-effect="non-scaling-stroke" fill-rule="evenodd"/>`;
+    for (const r of Z.tefris) s += p(r, `fill="#ececec" stroke="#777" stroke-width=".5"`);
+    for (const r of Z.merdiven) s += p(r, `fill="none" stroke="#555" stroke-width=".4"`);
+    for (const r of Z.acik) s += p(r, `fill="#fff" stroke="#333" stroke-width=".5"`);
+    for (const r of Z.duvar) s += p(r, `fill="#111" stroke="#111" stroke-width=".5"`);
+    for (const m of Z.mekan) s += `<text x="${m.p[0]}" y="${-m.p[1]}" font-size="520" text-anchor="middle" font-family="system-ui,sans-serif" font-weight="600" fill="#222">${m.ad}<tspan x="${m.p[0]}" dy="650" font-size="420" font-weight="400" fill="#666">${m.alan.toFixed(2)} m²</tspan></text>`;
+  }
   gPlan.innerHTML = s;
+  if (V.zemin) { gYazi.innerHTML = ""; return; }
   // tasarim kotlari (cati merkezinde, ust uste binmeyen)
   const kutular = []; let y = "";
   for (const f of cati.filter(f => f.m === "t").reverse()) {
@@ -366,7 +375,7 @@ let kesitBekle = 0;
 function kesitPlanla() { cancelAnimationFrame(kesitBekle); kesitBekle = requestAnimationFrame(() => { sonKesit = secili >= 0 ? kesitHesapla(hatlar[secili]) : null; kesitCiz(sonKesit); ucKesit(); }); }
 new ResizeObserver(() => { gorunumAyarla(); kesitCiz(sonKesit); ucBoyut(); }).observe(document.body);
 
-function guncelle(liste = true) { hatCiz(); if (liste) listeCiz(); kesitPlanla(); try { localStorage.setItem("ep-" + V.proje, JSON.stringify(hatlar)); } catch (e) {} }
+function guncelle(liste = true) { hatCiz(); if (liste) listeCiz(); kesitPlanla(); try { localStorage.setItem("ep-" + V.proje + "-" + V.surum, JSON.stringify(hatlar)); } catch (e) {} }
 
 // ---------------- 3B model (three.js)
 let U = null;
@@ -465,13 +474,13 @@ $("svgIndir").onclick = async () => {
 };
 
 // ---------------- baslat
-try { const k = JSON.parse(localStorage.getItem("ep-" + V.proje) || "null"); if (Array.isArray(k) && k.length) { hatlar = k; secili = 0; } } catch (e) {}
+try { const k = JSON.parse(localStorage.getItem("ep-" + V.proje + "-" + V.surum) || "null"); if (Array.isArray(k) && k.length) { hatlar = k; secili = 0; } } catch (e) {}
 planCiz(); sigdir(); listeCiz(); kesitPlanla(); ucKur();
 if (window.claude && window.claude.use) {
   claude.use("db").then(async d => {
     db = d; if (!d) return;
     try { const s = await d.doc("hatlar/guncel").get(); const v = s && (s.data ? (typeof s.data === "function" ? s.data() : s.data) : s);
-      if (v && Array.isArray(v.hatlar) && v.hatlar.length && !localStorage.getItem("ep-" + V.proje)) { hatlar = v.hatlar; secili = 0; guncelle(); } } catch (e) {}
+      if (v && Array.isArray(v.hatlar) && v.hatlar.length && !localStorage.getItem("ep-" + V.proje + "-" + V.surum)) { hatlar = v.hatlar; secili = 0; guncelle(); } } catch (e) {}
   }).catch(() => {});
   claude.use("downloads").then(d => { indir = d; if (d) $("svgIndir").hidden = false; }).catch(() => {});
 }

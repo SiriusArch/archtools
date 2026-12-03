@@ -62,7 +62,28 @@ for f in yuzler:
         toplam[1] += L * math.sin(t)
 eksen_aci = math.atan2(toplam[1], toplam[0]) / 4
 
-veri = {"proje": M["proje"], "surum": surum, "yuzler": yuzler, "yollar": yollar, "hatlar": M.get("hatlar", []),
+# zemin kat ic yerlesimi (projede ic_model.py varsa): duvar poche, tefris, kapi-pencere, mekan adlari
+zemin = None
+if os.path.exists(os.path.join(PD, "ic_model.py")):
+    import sys as _s
+    _s.path.insert(0, PD)
+    import ic_model
+    from shapely.ops import unary_union
+    IR = ic_model.kur()
+    def halka(g):
+        out = []
+        for p in getattr(g, "geoms", [g]):
+            if p.geom_type == "Polygon" and not p.is_empty:
+                out.append({"o": [R(c) for c in p.exterior.coords[:-1]], "i": [[R(c) for c in r.coords[:-1]] for r in p.interiors]})
+        return out
+    duvar = unary_union([IR["plan_duvar"]] + [k["poly"] for k in IR["kolonlar"]])
+    zemin = {"duvar": halka(duvar),
+             "tefris": [h for mb in IR["mobilyalar"] for h in halka(mb["poly"].simplify(20))],
+             "acik": [h for o in IR["aciklar"] for h in halka(o["rect"])],
+             "merdiven": [h for m in IR["merdivenler"] for b in m["katlar"][0]["basamak"] for h in halka(b[0])],
+             "mekan": [{"ad": mk["ad"], "alan": round(mk["alan"], 2), "p": R(mk["p"])} for mk in IR["mekanlar"]]}
+
+veri = {"zemin": zemin, "proje": M["proje"], "surum": surum, "yuzler": yuzler, "yollar": yollar, "hatlar": M.get("hatlar", []),
         "merkez": merkez, "eksenAci": eksen_aci}
 sablon = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sablon.html"), encoding="utf-8").read()
 js = json.dumps(veri, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")

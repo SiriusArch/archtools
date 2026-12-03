@@ -15,3 +15,11 @@
 - v2: Etkileşimli plan (`cikti/v2/etkilesimli_plan.html`).
   - Artifact slug: 2e49d8de-b7e8-4bd7-93d4-a9440e8269aa (https://claude.ai/artifact/6iXH76BRjr3mLx6xV4FHFX). Hatlar `hatlar/guncel` belgesinde.
   - `uret.py` artık her açıdaki hattı işliyor (`model.json` → `hatlar`).
+- v2 (devam): Zemin kat yerleşimi ve 1/100 paftalar (`paftalar_1-100.pdf`).
+  - P-01 zemin kat planı: atölyeler, WC'ler, çay ocağı, depo, hol, sergi; kapı (açılış yaylı), pencere, kolon, merdiven, asansör, tefriş, akslar, üç sıra ölçü, mekân listesi.
+  - K-01: A-A (Bina 1 boyuna; atölye masaları, koridor kapıları, banko, merdiven) ve B-B (enine; Bina 1 engelli WC ve koridor, Bina 2 WC, asansör, merdiven).
+  - G-01: Batı görünüşü (Bina 2 ve 3) ve doğu görünüşü (Bina 1).
+  - Her çizimin DXF'i ayrı dosyada. Üretim: `python3 uret_v2.py v2`. İç model: `ic_model.py` (`model.json` → `mimari`).
+  - Varsayımlar: dış duvar 25 cm, kolon 30×30, zemin kat 4.50 m, üst katlar 3.10 m, dış zemin -0.15. Üst katlar boş, pencereler otomatik (1.50 m, +0.90/+2.50). Kat sayısı SketchUp kütle yüksekliklerinden çıkarıldı.
+  - Etkileşimli plan aynı artifact'ta güncellendi; zemin kat yerleşimini gösteriyor.
+  - Eski hatlar `model.json` → `hatlar_v1` içinde.
