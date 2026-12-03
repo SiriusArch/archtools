@@ -33,3 +33,9 @@ ortak koridorlu, hiyerarşik, temiz-kirli ayrımlı.
 - Giriş analizi: sokak orta çizgisi ağı, talep = çevre binalar (taban × kat) + şehir dışına uzanan sokak uçları,
   ağırlıklı 4-medyan. Sonuç dört köşe: G1 KB %36 (ana), G2 KD %27, G3 GD %22, G4 GB %15.
   Giriş ekseni kavşak merkezine bakar; köşelerde 3.5 m pah. Bulgular `model.json` → `arazi`.
+
+## Arazi v2 (kullanıcı düzeltmesi)
+- Kullanıcı: akış güçten zayıfa G4 → G3 → G2 → G1. Model tahmini (yalnız bina alanı) tersini veriyordu;
+  kademe kullanıcının saha bilgisine göre (`arazi.py` KULLANICI_SIRA). Güney cephesi ana yüz.
+- G4 (GB) ana giriş, ağız 6.0 m; G3 (GD) 4.5 m; G2 (KD) 3.5 m; G1 (KB) 2.5 m.
+- Yerleşim sonucu: lobi G4'e; kuzey köşeler sakin taraf (konaklama için uygun).

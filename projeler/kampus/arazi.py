@@ -217,6 +217,16 @@ for g in girisler:
 for i, g in enumerate(girisler):
     g["ad"] = "G" + str(i + 1)
 
+# Kullanici duzeltmesi (03.12.2026): sahadaki gercek akis G4 > G3 > G2 > G1.
+# Model tahmini (cevre bina alani) tersini veriyordu; kademe kullanici bilgisine gore.
+KULLANICI_SIRA = ["GB", "GD", "KD", "KB"]
+PAH = {1: 6000, 2: 4500, 3: 3500, 4: 2500}  # kademeye gore kose giris agzi (pah) mm
+for g in girisler:
+    g["kademe"] = KULLANICI_SIRA.index(g["kose"]) + 1
+    g["pah_mm"] = PAH[g["kademe"]]
+    g["model_pay"] = g.pop("pay")
+g_sirali = sorted(girisler, key=lambda g: g["kademe"])
+
 # talep cizgileri (her talep noktasindan secilen girise en kisa yol) -> cizim icin
 yollar_akis = []
 for t, (n, w, ad) in enumerate(talep):
@@ -269,7 +279,8 @@ model["arazi"] = {
     "parsel": [[round(x), round(y)] for x, y in list(parsel.exterior.coords)[:-1]],
     "eski_yesil_m2": round(yesil.area / 1e6, 1),
     "donusum": out["donusum"],
-    "girisler": girisler,
+    "girisler": g_sirali,
+    "giris_kademe_kaynagi": "kullanıcı (saha bilgisi): G4 > G3 > G2 > G1; model_pay = yapı alanına dayalı model tahmini",
     "sokak_akslari": {k: round(v) for k, v in AKS.items()},
     "analiz": "kaynak/arazi_yerel.json (arazi.py)",
 }

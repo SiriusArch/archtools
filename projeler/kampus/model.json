@@ -35,81 +35,8 @@
   "girisler": [
    {
     "x": -15000,
-    "y": 20000,
-    "kenar": "kuzey",
-    "pay": 0.357,
-    "sokak_dugum": [
-     -17750,
-     20250
-    ],
-    "analiz_xy": [
-     -15000,
-     20000
-    ],
-    "kose": "KB",
-    "kavsak": [
-     -17750,
-     24750
-    ],
-    "yon": [
-     -0.501,
-     0.8654
-    ],
-    "ad": "G1"
-   },
-   {
-    "x": 15000,
-    "y": 20000,
-    "kenar": "kuzey",
-    "pay": 0.27,
-    "sokak_dugum": [
-     17250,
-     19750
-    ],
-    "analiz_xy": [
-     15000,
-     20000
-    ],
-    "kose": "KD",
-    "kavsak": [
-     17250,
-     24750
-    ],
-    "yon": [
-     0.4281,
-     0.9037
-    ],
-    "ad": "G2"
-   },
-   {
-    "x": 15000,
     "y": -20000,
     "kenar": "güney",
-    "pay": 0.219,
-    "sokak_dugum": [
-     16750,
-     -20250
-    ],
-    "analiz_xy": [
-     15000,
-     -20000
-    ],
-    "kose": "GD",
-    "kavsak": [
-     17250,
-     -23250
-    ],
-    "yon": [
-     0.5692,
-     -0.8222
-    ],
-    "ad": "G3"
-   },
-   {
-    "x": -15000,
-    "y": -20000,
-    "kenar": "güney",
-    "pay": 0.154,
     "sokak_dugum": [
      -13750,
      -23250
@@ -127,9 +54,91 @@
      -0.6459,
      -0.7634
     ],
-    "ad": "G4"
+    "ad": "G4",
+    "kademe": 1,
+    "pah_mm": 6000,
+    "model_pay": 0.154
+   },
+   {
+    "x": 15000,
+    "y": -20000,
+    "kenar": "güney",
+    "sokak_dugum": [
+     16750,
+     -20250
+    ],
+    "analiz_xy": [
+     15000,
+     -20000
+    ],
+    "kose": "GD",
+    "kavsak": [
+     17250,
+     -23250
+    ],
+    "yon": [
+     0.5692,
+     -0.8222
+    ],
+    "ad": "G3",
+    "kademe": 2,
+    "pah_mm": 4500,
+    "model_pay": 0.219
+   },
+   {
+    "x": 15000,
+    "y": 20000,
+    "kenar": "kuzey",
+    "sokak_dugum": [
+     17250,
+     19750
+    ],
+    "analiz_xy": [
+     15000,
+     20000
+    ],
+    "kose": "KD",
+    "kavsak": [
+     17250,
+     24750
+    ],
+    "yon": [
+     0.4281,
+     0.9037
+    ],
+    "ad": "G2",
+    "kademe": 3,
+    "pah_mm": 3500,
+    "model_pay": 0.27
+   },
+   {
+    "x": -15000,
+    "y": 20000,
+    "kenar": "kuzey",
+    "sokak_dugum": [
+     -17750,
+     20250
+    ],
+    "analiz_xy": [
+     -15000,
+     20000
+    ],
+    "kose": "KB",
+    "kavsak": [
+     -17750,
+     24750
+    ],
+    "yon": [
+     -0.501,
+     0.8654
+    ],
+    "ad": "G1",
+    "kademe": 4,
+    "pah_mm": 2500,
+    "model_pay": 0.357
    }
   ],
+  "giris_kademe_kaynagi": "kullanıcı (saha bilgisi): G4 > G3 > G2 > G1; model_pay = yapı alanına dayalı model tahmini",
   "sokak_akslari": {
    "bati": -17750,
    "dogu": 17250,
