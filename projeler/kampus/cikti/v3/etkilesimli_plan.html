@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kampüs · Etkileşimli Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a drafting table you can push things around on; quiet, exact, the plan does the talking
+   IDEA: the printed P-02 sheet turned into a live tracing you edit with a pencil, then hand back
+   PICTURE: the plan itself, large, with the cut it produces and a small model beside it
+   COLOUR and TYPE: paper white, graphite black poche, one signal red for cuts, blue for elevations, amber for notes; Archivo
+   LAYOUT: tool strip on top, plan left (largest), right column = selection, section, 3D, areas */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141517);--ink:light-dark(#111,#ececec);--mut:light-dark(#6b6b6b,#9a9a9a);
+--line:light-dark(#d8d8d8,#34363a);--panel:light-dark(#f6f6f5,#1c1d20);--red:#e4002b;--blue:#1a5fd0;--amber:#e08a00;--paper:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:10px max(1.6vw,12px);border-bottom:1px solid var(--line)}
+h1{font:800 21px/1.05 Archivo,sans-serif;font-stretch:112%;margin:0}
+h1 small{display:block;font:400 13px/1.3 Archivo,sans-serif;color:var(--mut)}
+.tools{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-left:auto}
+.sep{width:1px;height:28px;background:var(--line);margin:0 4px}
+button{font:600 14px Archivo,sans-serif;min-height:38px;padding:0 12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.red{background:var(--red);color:#fff;border-color:var(--red)}
+button:disabled{opacity:.4;cursor:default}
+label.chk{display:flex;gap:6px;align-items:center;font-size:14px;min-height:38px;color:var(--mut);cursor:pointer}
+main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(320px,1fr);gap:1px;background:var(--line);min-height:calc(100vh - 62px)}
+main>section{background:var(--bg);display:flex;flex-direction:column}
+.cap{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:9px 14px 4px;font-size:13px;color:var(--mut)}
+.cap b{color:var(--ink);font-size:15px}
+#planWrap{position:relative;flex:1;min-height:560px;background:var(--paper);touch-action:none;user-select:none;-webkit-user-select:none}
+#planWrap[data-arac=sec]{cursor:default}#planWrap[data-arac=duvar],#planWrap[data-arac=kesit],#planWrap[data-arac=gorunus]{cursor:crosshair}
+#planWrap[data-arac=not]{cursor:copy}#planWrap.pan{cursor:grab}
+#plan{position:absolute;inset:0;width:100%;height:100%}
+#ipucu{position:absolute;left:12px;bottom:8px;right:12px;font-size:13px;color:#555;pointer-events:none;text-shadow:0 0 3px #fff,0 0 3px #fff}
+footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
+#durum{font-size:14px;color:var(--mut)}
+#degisim{font-size:13px;color:var(--mut);width:100%}
+.right{overflow:auto;max-height:calc(100vh - 62px)}
+.right>div{border-bottom:1px solid var(--line)}
+#ozellik{padding:4px 14px 12px;font-size:14px}
+#ozellik .bos{color:var(--mut)}
+#ozellik .row{display:flex;gap:8px;align-items:center;margin:6px 0;flex-wrap:wrap}
+#ozellik .row>span{width:86px;color:var(--mut);font-size:13px}
+#ozellik input,#ozellik select,#ozellik textarea{font:14px Archivo,sans-serif;padding:6px 8px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);min-height:36px;flex:1}
+#ozellik textarea{min-height:70px;width:100%}
+#ozellik .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+#kesitWrap{position:relative;height:250px;background:var(--paper)}
+#kesit{position:absolute;inset:0;width:100%;height:100%}
+#ucWrap{position:relative;height:300px;background:var(--paper)}
+#ucWrap canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
+#ucDurum{position:absolute;inset:0;display:grid;place-items:center;color:#777;font-size:14px;text-align:center;padding:20px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{padding:3px 6px;border-bottom:1px solid var(--line);text-align:right}
+td:first-child,th:first-child,td:nth-child(2),th:nth-child(2){text-align:left}
+th{color:var(--mut);font-weight:600}
+tr.top td{font-weight:700;border-top:1.5px solid var(--ink)}
+.art{color:#0a7a2f}.eks{color:var(--red)}
+#alanWrap{padding:0 14px 14px}
+#hatlar{display:flex;flex-wrap:wrap;gap:6px;padding:4px 14px 10px}
+.hat{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:2px 4px 2px 10px;font-size:14px;cursor:pointer}
+.hat.sec{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+.hat.gor.sec{border-color:var(--blue);box-shadow:inset 0 0 0 1px var(--blue)}
+.hat button{min-height:30px;padding:0 8px;font-size:13px}
+dialog{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:min(640px,92vw)}
+dialog textarea{width:100%;height:220px;font:12px/1.4 ui-monospace,monospace}
+kbd{font:12px ui-monospace,monospace;border:1px solid var(--line);border-radius:3px;padding:0 4px}
+@media(max-width:1000px){main{grid-template-columns:minmax(0,1fr)}.right{max-height:none}#planWrap{min-height:66vh}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Atölye ve Konaklama Kampüsü<small>Zemin kat · etkileşimli plan: taşı, düzelt, not bırak, kesit çiz, Claude'a gönder</small></h1>
+  <div class="tools" role="toolbar" aria-label="Araçlar">
+    <button id="t-sec" data-arac="sec" aria-pressed="true" title="Seç ve taşı (V)">↖ Seç / taşı</button>
+    <button id="t-duvar" data-arac="duvar" aria-pressed="false" title="Sürükleyerek yeni bölme duvarı çiz (D)">▬ Duvar</button>
+    <button id="t-kapi" data-arac="kapi" aria-pressed="false" title="Duvara tıkla: kapı ekle (A)">◜ Kapı</button>
+    <button id="t-mekan" data-arac="mekan" aria-pressed="false" title="Tıkla: yeni mekân adı (M)">Aa Mekân</button>
+    <button id="t-not" data-arac="not" aria-pressed="false" title="Tıkla: not iğnesi bırak (N)">● Not</button>
+    <span class="sep"></span>
+    <button id="t-kesit" data-arac="kesit" aria-pressed="false" title="Sürükleyerek kesit hattı çiz (K)">✎ Kesit</button>
+    <button id="t-gorunus" data-arac="gorunus" aria-pressed="false" title="Sürükleyerek görünüş hattı çiz (G)">✎ Görünüş</button>
+    <span class="sep"></span>
+    <button id="geri" title="Geri al (Ctrl+Z)">↶</button>
+    <button id="ileri" title="Yinele (Ctrl+Y)">↷</button>
+    <button id="sigdir" title="Sığdır">⤢</button>
+    <label class="chk"><input type="checkbox" id="yasla" checked> 30 cm ızgara</label>
+    <label class="chk"><input type="checkbox" id="tefrisSec"> Tefriş taşınsın</label>
+    <label class="chk"><input type="checkbox" id="cevreGoster" checked> Çevre</label>
+  </div>
+</header>
+<main>
+  <section>
+    <div class="cap"><b>Plan</b><span id="olcum">—</span></div>
+    <div id="planWrap" data-arac="sec"><svg id="plan" aria-label="Zemin kat planı, düzenlenebilir"></svg>
+      <div id="ipucu"></div></div>
+    <footer>
+      <button class="red" id="gonder">Claude'a gönder</button>
+      <button id="kopyala">JSON kopyala</button>
+      <button id="sifirla" title="Bütün değişiklikleri at, v3'e dön">Sıfırla</button>
+      <span id="durum" role="status"></span>
+      <span id="degisim"></span>
+    </footer>
+  </section>
+  <section class="right">
+    <div><div class="cap"><b id="ozBaslik">Seçili öğe</b><span id="ozTur"></span></div><div id="ozellik"></div></div>
+    <div><div class="cap"><b id="kBaslik">Kesit</b><span>önizleme · ölçekli pafta Claude'dan</span></div>
+      <div id="hatlar"></div>
+      <div id="kesitWrap"><svg id="kesit" aria-label="Kesit önizlemesi"></svg></div></div>
+    <div><div class="cap"><b>3B model</b><span style="display:flex;gap:10px"><label class="chk" style="min-height:0"><input type="checkbox" id="kirp" checked> Hattan kes</label><label class="chk" style="min-height:0"><input type="checkbox" id="cati"> Çatı</label></span></div>
+      <div id="ucWrap"><div id="ucDurum">3B model yükleniyor…</div></div></div>
+    <div><div class="cap"><b>Alanlar</b><span>pavyon brüt · canlı</span></div><div id="alanWrap"></div></div>
+  </section>
+</main>
+<dialog id="dlg"><p>Bu metni sohbete yapıştır:</p><textarea id="dlgTxt" readonly></textarea><p><button id="dlgKapat">Kapat</button></p></dialog>
+
+<script>
+{
+const V0 = {"proje":"kampus","surum":"v3","baslik":"Atölye ve Konaklama Kampüsü","parsel":[[15000,-20000],[15000,20000],[-15000,20000],[-15000,-20000]],"akslar":{"bati":-17750,"dogu":17250,"kuzey":24750,"guney":-23250},"girisler":[{"ad":"G4","p":[-15000,-20000],"yon":[-0.6459,-0.7634],"kademe":1,"pah":6000},{"ad":"G3","p":[15000,-20000],"yon":[0.5692,-0.8222],"kademe":2,"pah":4500},{"ad":"G2","p":[15000,20000],"yon":[0.4281,0.9037],"kademe":3,"pah":3500},{"ad":"G1","p":[-15000,20000],"yon":[-0.501,0.8654],"kademe":4,"pah":2500}],"yollar":[{"o":[[16675,-25834],[16675,-25834],[-17667,-26436],[-17667,-26436],[-34000,-26956],[-34000,-21451],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20017,-21006],[-20016,-21005],[-20016,-21005],[-20016,-21005],[-20016,-21005],[-20016,-21005],[-20016,-21005],[-20375,22539],[-20375,22539],[-20375,22539],[-20375,22539],[-20375,22539],[-20375,22540],[-20375,22540],[-20375,22540],[-20375,22540],[-20375,22540],[-20376,22540],[-20376,22540],[-20376,22540],[-20376,22540],[-20376,22540],[-20376,22540],[-20376,22540],[-34000,22821],[-34000,27322],[-20377,27041],[-20377,27041],[-20377,27041],[-20377,27041],[-20376,27041],[-20376,27041],[-20376,27041],[-20376,27041],[-20376,27041],[-20376,27041],[-20376,27042],[-20376,27042],[-20376,27042],[-20376,27042],[-20376,27042],[-20376,27042],[-20376,27042],[-20277,40000],[-15777,40000],[-15877,26981],[-15877,26981],[-15877,26981],[-15877,26981],[-15877,26981],[-15877,26981],[-15877,26981],[-15877,26981],[-15876,26981],[-15876,26981],[-15876,26981],[-15876,26981],[-15876,26981],[-15876,26981],[-15876,26981],[-15876,26980],[-15876,26980],[14503,26798],[14503,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26798],[14504,26799],[14504,26799],[14504,26799],[14504,26799],[14635,40000],[20136,40000],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26776],[20005,26775],[20005,26775],[20005,26775],[20006,26775],[20006,26775],[34000,26744],[34000,22245],[19958,22276],[19958,22276],[19958,22276],[19958,22276],[19958,22276],[19958,22276],[19958,22276],[19957,22276],[19957,22276],[19957,22276],[19957,22276],[19957,22276],[19957,22276],[19957,22276],[19957,22276],[19957,22275],[19957,22275],[19455,-20315],[19455,-20315],[19455,-20315],[19455,-20315],[19455,-20315],[19455,-20315],[19455,-20316],[19455,-20316],[19455,-20316],[19455,-20316],[19455,-20316],[19455,-20316],[19455,-20316],[19456,-20316],[19456,-20316],[19456,-20316],[19456,-20316],[34000,-20220],[34000,-25720]],"i":[[[-15517,-20896],[-15517,-20896],[-15517,-20896],[-15517,-20896],[-15517,-20896],[-15517,-20897],[-15517,-20897],[-15517,-20897],[-15517,-20897],[-15517,-20897],[-15517,-20897],[-15517,-20897],[-15516,-20897],[-15516,-20897],[-15516,-20897],[-15516,-20897],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20381],[13953,-20380],[13953,-20380],[13954,-20380],[13954,-20380],[13954,-20380],[13954,-20380],[13954,-20380],[14457,22298],[14457,22298],[14457,22298],[14457,22298],[14457,22298],[14457,22298],[14457,22298],[14457,22298],[14456,22299],[14456,22299],[14456,22299],[14456,22299],[14456,22299],[14456,22299],[14456,22299],[14456,22299],[14456,22299],[-15873,22481],[-15873,22481],[-15873,22481],[-15873,22481],[-15873,22481],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15874,22480],[-15517,-20896]]]}],"binalar":[{"o":[[-5824,38199],[-5474,28445],[-17062,27944],[-17385,37248]],"h":11400},{"o":[[3030,39368],[13740,39807],[14307,27412],[-4432,26754],[-5182,40000],[3031,40000]],"h":11400},{"o":[[33829,-35892],[33269,-39941],[12234,-39894],[9006,-38825],[-7996,-38888],[-10730,-38220],[-10519,-24426],[-2929,-24244],[1177,-25241],[34000,-25165],[34000,-35939]],"h":9900},{"o":[[-34000,38790],[-34000,40000],[-21672,40000],[-21644,39497]],"h":10500},{"o":[[31634,9973],[31965,-516],[18615,-941],[17943,20286],[34000,20808],[34000,10049]],"h":9700},{"o":[[-22988,23874],[-23364,-20255],[-34000,-20175],[-34000,23954]],"h":10300},{"o":[[-18680,-25358],[-18229,-40000],[-34000,-40000],[-34000,-25845]],"h":9400}],"pavyonlar":[{"kod":"A","ad":"GİRİŞ","poly":[[-14700,-8400],[-3600,-19700],[-3600,-9200],[-6300,-8400]],"h":4200},{"kod":"B","ad":"SERGİ","poly":[[-3600,-19700],[8400,-19700],[8400,-10400],[2400,-8400],[-3600,-9200]],"h":4800},{"kod":"C","ad":"KAFE","poly":[[8400,-19700],[14700,-13400],[14700,-3500],[5400,-3500],[5400,-9400],[8400,-10400]],"h":3900},{"kod":"D","ad":"ÇOCUK","poly":[[5400,-3500],[14700,-3500],[14700,11100],[5400,11100]],"h":4200},{"kod":"E","ad":"YETİŞKİN","poly":[[-6300,4400],[-2100,3400],[1800,4400],[1800,19700],[-6300,19700]],"h":5400},{"kod":"F","ad":"KONAKLAMA","poly":[[-14700,-8400],[-6300,-8400],[-6300,19700],[-10700,19700],[-14700,15700]],"h":3600}],"cekirdekler":[{"kod":"C5","O":[9700,-10820],"u":[0,1],"v":[1,0],"poly":[[9700,-10820],[9700,-3620],[14400,-3620],[14400,-10820]]},{"kod":"D4","O":[9700,-3380],"u":[0,1],"v":[1,0],"poly":[[9700,-3380],[9700,3820],[14400,3820],[14400,-3380]]},{"kod":"E3","O":[1500,14700],"u":[-1,0],"v":[0,1],"poly":[[1500,14700],[-5700,14700],[-5700,19400],[1500,19400]]},{"kod":"F5","O":[-9700,-1080],"u":[0,-1],"v":[-1,0],"poly":[[-9700,-1080],[-9700,-8280],[-14400,-8280],[-14400,-1080]]}],"bolmeler":[{"p":[[-9954,-13017],[-8349,-11441]],"tip":"cam","k":100,"g":"A"},{"p":[[-8132,-14872],[-6527,-13296]],"tip":"cam","k":100,"g":"A"},{"p":[[-8349,-11441],[-6527,-13296]],"tip":"cam","k":100,"g":"A"},{"p":[[-4900,-8820],[-6527,-13296]],"tip":"sanal","k":100,"g":"A"},{"p":[[3000,-19700],[3000,-8600]],"tip":"duvar","k":100,"g":"B"},{"p":[[3000,-14200],[8400,-14200]],"tip":"duvar","k":100,"g":"B"},{"p":[[6900,-17500],[6900,-14200]],"tip":"duvar","k":100,"g":"B"},{"p":[[6900,-17500],[8400,-17500]],"tip":"duvar","k":100,"g":"B"},{"p":[[9700,-10820],[9700,-3620]],"tip":"duvar","k":100,"g":"C5"},{"p":[[9700,-10820],[14400,-10820]],"tip":"duvar","k":100,"g":"C5"},{"p":[[9700,-3620],[14400,-3620]],"tip":"duvar","k":100,"g":"C5"},{"p":[[9700,-9020],[14400,-9020]],"tip":"duvar","k":100,"g":"C5"},{"p":[[9700,-5420],[14400,-5420]],"tip":"duvar","k":100,"g":"C5"},{"p":[[11200,-9020],[11200,-5420]],"tip":"duvar","k":100,"g":"C5"},{"p":[[12600,-9020],[12600,-5420]],"tip":"duvar","k":100,"g":"C5"},{"p":[[11200,-7220],[14100,-7220]],"tip":"duvar","k":100,"g":"C5"},{"p":[[12600,-8120],[14100,-8120]],"tip":"duvar","k":100,"g":"C5"},{"p":[[12600,-6320],[14100,-6320]],"tip":"duvar","k":100,"g":"C5"},{"p":[[14100,-9020],[14100,-5420]],"tip":"duvar","k":100,"g":"C5"},{"p":[[11900,-10820],[11900,-9020]],"tip":"duvar","k":100,"g":"C5"},{"p":[[11900,-5420],[11900,-3620]],"tip":"duvar","k":100,"g":"C5"},{"p":[[6600,-7400],[9700,-7400]],"tip":"duvar","k":100,"g":"C"},{"p":[[6600,-7400],[6600,-3500]],"tip":"duvar","k":100,"g":"C"},{"p":[[5400,-7000],[6600,-7000]],"tip":"duvar","k":100,"g":"C"},{"p":[[5400,-9400],[9700,-9400]],"tip":"sanal","k":100,"g":"C"},{"p":[[9700,-3380],[9700,3820]],"tip":"duvar","k":100,"g":"D4"},{"p":[[9700,-3380],[14400,-3380]],"tip":"duvar","k":100,"g":"D4"},{"p":[[9700,3820],[14400,3820]],"tip":"duvar","k":100,"g":"D4"},{"p":[[9700,-1580],[14400,-1580]],"tip":"duvar","k":100,"g":"D4"},{"p":[[9700,2020],[14400,2020]],"tip":"duvar","k":100,"g":"D4"},{"p":[[11200,-1580],[11200,2020]],"tip":"duvar","k":100,"g":"D4"},{"p":[[12600,-1580],[12600,2020]],"tip":"duvar","k":100,"g":"D4"},{"p":[[11200,220],[14100,220]],"tip":"duvar","k":100,"g":"D4"},{"p":[[12600,-680],[14100,-680]],"tip":"duvar","k":100,"g":"D4"},{"p":[[12600,1120],[14100,1120]],"tip":"duvar","k":100,"g":"D4"},{"p":[[14100,-1580],[14100,2020]],"tip":"duvar","k":100,"g":"D4"},{"p":[[11900,-3380],[11900,-1580]],"tip":"duvar","k":100,"g":"D4"},{"p":[[11900,2020],[11900,3820]],"tip":"duvar","k":100,"g":"D4"},{"p":[[5400,3200],[9700,3200]],"tip":"duvar","k":100,"g":"D"},{"p":[[9700,3820],[9700,5000]],"tip":"duvar","k":100,"g":"D"},{"p":[[9700,5000],[14700,5000]],"tip":"duvar","k":100,"g":"D"},{"p":[[5400,5000],[9700,5000]],"tip":"cam","k":100,"g":"D"},{"p":[[1500,14700],[-5700,14700]],"tip":"duvar","k":100,"g":"E3"},{"p":[[1500,14700],[1500,19400]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-5700,14700],[-5700,19400]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-300,14700],[-300,19400]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-3900,14700],[-3900,19400]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-300,16200],[-3900,16200]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-300,17600],[-3900,17600]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-2100,16200],[-2100,19100]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-1200,17600],[-1200,19100]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-3000,17600],[-3000,19100]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-300,19100],[-3900,19100]],"tip":"duvar","k":100,"g":"E3"},{"p":[[1500,16900],[-300,16900]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-3900,16900],[-5700,16900]],"tip":"duvar","k":100,"g":"E3"},{"p":[[-1800,9500],[-1800,14700]],"tip":"duvar","k":100,"g":"E"},{"p":[[-1800,9500],[1800,9500]],"tip":"duvar","k":100,"g":"E"},{"p":[[-1800,11000],[1800,11000]],"tip":"duvar","k":100,"g":"E"},{"p":[[-9700,-1080],[-9700,-8280]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-9700,-1080],[-14400,-1080]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-9700,-8280],[-14400,-8280]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-9700,-2880],[-14400,-2880]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-9700,-6480],[-14400,-6480]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-11200,-2880],[-11200,-6480]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-12600,-2880],[-12600,-6480]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-11200,-4680],[-14100,-4680]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-12600,-3780],[-14100,-3780]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-12600,-5580],[-14100,-5580]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-14100,-2880],[-14100,-6480]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-11900,-1080],[-11900,-2880]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-11900,-6480],[-11900,-8280]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-9300,-1080],[-9300,15600]],"tip":"duvar","k":100,"g":"F"},{"p":[[-9700,-1080],[-9300,-1080]],"tip":"duvar","k":100,"g":"F5"},{"p":[[-9300,15600],[-7800,15600]],"tip":"sanal","k":100,"g":"F"},{"p":[[-14700,2256],[-9300,2256]],"tip":"duvar","k":100,"g":"F"},{"p":[[-14700,5592],[-9300,5592]],"tip":"duvar","k":100,"g":"F"},{"p":[[-14700,8928],[-9300,8928]],"tip":"duvar","k":100,"g":"F"},{"p":[[-14700,12264],[-9300,12264]],"tip":"duvar","k":100,"g":"F"},{"p":[[-14700,15600],[-9300,15600]],"tip":"duvar","k":100,"g":"F"},{"p":[[-8200,-8400],[-8200,-3300]],"tip":"duvar","k":100,"g":"F"},{"p":[[-8200,-3300],[-6300,-3300]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,-180],[-7800,15600]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,-180],[-6300,-180]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,1820],[-6300,1820]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,3820],[-6300,3820]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,5820],[-6300,5820]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,7820],[-6300,7820]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,12020],[-6300,12020]],"tip":"duvar","k":100,"g":"F"},{"p":[[-7800,15600],[-6300,15600]],"tip":"duvar","k":100,"g":"F"}],"mekanlar":[{"ad":"RÜZGÂRLIK","kod":"A1r","p":[-8223,-13139],"kucuk":true,"g":"A"},{"ad":"LOBİ","kod":"A1","p":[-5600,-14600],"kucuk":false,"g":"A"},{"ad":"BEKLEME","kod":"A2","p":[-9600,-10300],"kucuk":false,"g":"A"},{"ad":"SERGİ","kod":"B1","p":[-300,-14000],"kucuk":false,"g":"B"},{"ad":"SATIŞ","kod":"B2","p":[4700,-16000],"kucuk":false,"g":"B"},{"ad":"DEPO","kod":"B3","p":[7650,-15900],"kucuk":true,"g":"B"},{"ad":"DANIŞMA","kod":"B4","p":[5600,-12700],"kucuk":false,"g":"B"},{"ad":"ENG.WC","kod":"C5","p":[11200,-9920],"kucuk":true,"g":"C5"},{"ad":"ENG.WC","kod":"C5","p":[11200,-4520],"kucuk":true,"g":"C5"},{"ad":"KADIN","kod":"C5","p":[11950,-8120],"kucuk":true,"g":"C5"},{"ad":"ERKEK","kod":"C5","p":[11950,-6320],"kucuk":true,"g":"C5"},{"ad":"KORİDOR","kod":"C5","p":[10450,-7220],"kucuk":true,"g":"C5"},{"ad":"TEMİZLİK","kod":"C5","p":[13200,-9920],"kucuk":true,"g":"C5"},{"ad":"ÇÖP/TES.","kod":"C5","p":[13200,-4520],"kucuk":true,"g":"C5"},{"ad":"K","kod":"C5","p":[13250,-8570],"kucuk":true,"g":"C5"},{"ad":"K","kod":"C5","p":[13250,-7670],"kucuk":true,"g":"C5"},{"ad":"E","kod":"C5","p":[13250,-6770],"kucuk":true,"g":"C5"},{"ad":"E","kod":"C5","p":[13250,-5870],"kucuk":true,"g":"C5"},{"ad":"KAFE","kod":"C1","p":[10600,-13200],"kucuk":false,"g":"C"},{"ad":"BAR","kod":"C2","p":[7900,-8500],"kucuk":false,"g":"C"},{"ad":"MUTFAK","kod":"C3","p":[8150,-5600],"kucuk":false,"g":"C"},{"ad":"DEPO","kod":"C4","p":[6000,-5300],"kucuk":true,"g":"C"},{"ad":"ENG.WC","kod":"D4","p":[11200,-2480],"kucuk":true,"g":"D4"},{"ad":"ENG.WC","kod":"D4","p":[11200,2920],"kucuk":true,"g":"D4"},{"ad":"KADIN","kod":"D4","p":[11950,-680],"kucuk":true,"g":"D4"},{"ad":"ERKEK","kod":"D4","p":[11950,1120],"kucuk":true,"g":"D4"},{"ad":"KORİDOR","kod":"D4","p":[10450,220],"kucuk":true,"g":"D4"},{"ad":"TEMİZLİK","kod":"D4","p":[13200,-2480],"kucuk":true,"g":"D4"},{"ad":"ÇÖP/TES.","kod":"D4","p":[13200,2920],"kucuk":true,"g":"D4"},{"ad":"K","kod":"D4","p":[13250,-1130],"kucuk":true,"g":"D4"},{"ad":"K","kod":"D4","p":[13250,-230],"kucuk":true,"g":"D4"},{"ad":"E","kod":"D4","p":[13250,670],"kucuk":true,"g":"D4"},{"ad":"E","kod":"D4","p":[13250,1570],"kucuk":true,"g":"D4"},{"ad":"VELİ BEKLEME","kod":"D3","p":[7500,200],"kucuk":false,"g":"D"},{"ad":"HOL","kod":"Dh","p":[6600,4100],"kucuk":true,"g":"D"},{"ad":"MALZEME","kod":"D2","p":[12200,4410],"kucuk":true,"g":"D"},{"ad":"ÇOCUK ATÖLYESİ","kod":"D1","p":[10000,8100],"kucuk":false,"g":"D"},{"ad":"ENG.WC","kod":"E3","p":[600,16200],"kucuk":true,"g":"E3"},{"ad":"ENG.WC","kod":"E3","p":[-4800,16200],"kucuk":true,"g":"E3"},{"ad":"KADIN","kod":"E3","p":[-1200,16950],"kucuk":true,"g":"E3"},{"ad":"ERKEK","kod":"E3","p":[-3000,16950],"kucuk":true,"g":"E3"},{"ad":"KORİDOR","kod":"E3","p":[-2100,15450],"kucuk":true,"g":"E3"},{"ad":"TEMİZLİK","kod":"E3","p":[600,18200],"kucuk":true,"g":"E3"},{"ad":"ÇÖP/TES.","kod":"E3","p":[-4800,18200],"kucuk":true,"g":"E3"},{"ad":"K","kod":"E3","p":[-750,18250],"kucuk":true,"g":"E3"},{"ad":"K","kod":"E3","p":[-1650,18250],"kucuk":true,"g":"E3"},{"ad":"E","kod":"E3","p":[-2550,18250],"kucuk":true,"g":"E3"},{"ad":"E","kod":"E3","p":[-3450,18250],"kucuk":true,"g":"E3"},{"ad":"YETİŞKİN ATÖLYESİ","kod":"E1","p":[-3700,9000],"kucuk":false,"g":"E"},{"ad":"MALZEME","kod":"E2","p":[0,10250],"kucuk":true,"g":"E"},{"ad":"DEPO","kod":"E4","p":[0,12850],"kucuk":false,"g":"E"},{"ad":"ENG.WC","kod":"F5","p":[-11200,-1980],"kucuk":true,"g":"F5"},{"ad":"ENG.WC","kod":"F5","p":[-11200,-7380],"kucuk":true,"g":"F5"},{"ad":"KADIN","kod":"F5","p":[-11950,-3780],"kucuk":true,"g":"F5"},{"ad":"ERKEK","kod":"F5","p":[-11950,-5580],"kucuk":true,"g":"F5"},{"ad":"KORİDOR","kod":"F5","p":[-10450,-4680],"kucuk":true,"g":"F5"},{"ad":"TEMİZLİK","kod":"F5","p":[-13200,-1980],"kucuk":true,"g":"F5"},{"ad":"ÇÖP/TES.","kod":"F5","p":[-13200,-7380],"kucuk":true,"g":"F5"},{"ad":"K","kod":"F5","p":[-13250,-3330],"kucuk":true,"g":"F5"},{"ad":"K","kod":"F5","p":[-13250,-4230],"kucuk":true,"g":"F5"},{"ad":"E","kod":"F5","p":[-13250,-5130],"kucuk":true,"g":"F5"},{"ad":"E","kod":"F5","p":[-13250,-6030],"kucuk":true,"g":"F5"},{"ad":"ODA 1","kod":"F1","p":[-11700,588],"kucuk":false,"g":"F"},{"ad":"ODA 2","kod":"F1","p":[-11700,3924],"kucuk":false,"g":"F"},{"ad":"ODA 3","kod":"F1","p":[-11700,7260],"kucuk":false,"g":"F"},{"ad":"ODA 4","kod":"F1","p":[-11700,10596],"kucuk":false,"g":"F"},{"ad":"ODA 5","kod":"F1","p":[-11700,13932],"kucuk":false,"g":"F"},{"ad":"E.DUŞ","kod":"F3","p":[-7050,820],"kucuk":true,"g":"F"},{"ad":"DUŞ","kod":"F3","p":[-7050,2820],"kucuk":true,"g":"F"},{"ad":"DUŞ","kod":"F3","p":[-7050,4820],"kucuk":true,"g":"F"},{"ad":"DUŞ","kod":"F3","p":[-7050,6820],"kucuk":true,"g":"F"},{"ad":"TEKNİK","kod":"A3","p":[-7250,-5800],"kucuk":true,"g":"F"},{"ad":"ÇAMAŞIR","kod":"F4","p":[-7050,9900],"kucuk":true,"g":"F"},{"ad":"DOLAP","kod":"Fd","p":[-7050,13800],"kucuk":true,"g":"F"},{"ad":"KORİDOR","kod":"Fk","p":[-8550,6000],"kucuk":true,"g":"F"},{"ad":"SALON + MUTFAK","kod":"F2","p":[-9700,17600],"kucuk":false,"g":"F"}],"kapilar":[{"p":[-9043,-13945],"w":1800,"a":-45.51,"yan":1,"tip":"cift","mentese":"-","g":"A"},{"p":[-7438,-12368],"w":1800,"a":-45.51,"yan":1,"tip":"cift","mentese":"-","g":"A"},{"p":[-3600,-11400],"w":2000,"a":90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"A"},{"p":[-8950,-8400],"w":1000,"a":180.0,"yan":-1,"tip":"tek","mentese":"-","g":"A"},{"p":[-4950,-8800],"w":1800,"a":163.5,"yan":-1,"tip":"cift","mentese":"-","g":"A"},{"p":[3000,-17300],"w":2400,"a":90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"B"},{"p":[3000,-12300],"w":900,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"B"},{"p":[5000,-14200],"w":900,"a":0.0,"yan":1,"tip":"tek","mentese":"-","g":"B"},{"p":[6900,-15800],"w":800,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"B"},{"p":[5700,-19700],"w":1800,"a":0.0,"yan":1,"tip":"cift","mentese":"-","g":"B"},{"p":[-600,-8800],"w":1800,"a":-172.41,"yan":-1,"tip":"cift","mentese":"-","g":"B"},{"p":[9700,-7220],"w":1000,"a":90.0,"yan":1,"tip":"bosluk","mentese":"-","g":"C5"},{"p":[10450,-9020],"w":900,"a":0.0,"yan":1,"tip":"tek","mentese":"-","g":"C5"},{"p":[10450,-5420],"w":900,"a":0.0,"yan":-1,"tip":"tek","mentese":"-","g":"C5"},{"p":[11200,-8120],"w":900,"a":90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"C5"},{"p":[11200,-6320],"w":900,"a":90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"C5"},{"p":[12600,-8570],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"C5"},{"p":[12600,-7670],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"C5"},{"p":[12600,-6770],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"C5"},{"p":[12600,-5870],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"C5"},{"p":[14550,-9920],"w":900,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"C5"},{"p":[14550,-4520],"w":900,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"C5"},{"p":[8100,-7400],"w":900,"a":0.0,"yan":1,"tip":"tek","mentese":"-","g":"C"},{"p":[6600,-5000],"w":800,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"C"},{"p":[5400,-5300],"w":900,"a":-90.0,"yan":-1,"tip":"tek","mentese":"-","g":"C"},{"p":[5400,-8200],"w":1200,"a":-90.0,"yan":-1,"tip":"tek","mentese":"-","g":"C"},{"p":[11550,-16550],"w":1800,"a":45.0,"yan":1,"tip":"cift","mentese":"-","g":"C"},{"p":[9700,220],"w":1000,"a":90.0,"yan":1,"tip":"bosluk","mentese":"-","g":"D4"},{"p":[10450,-1580],"w":900,"a":0.0,"yan":1,"tip":"tek","mentese":"-","g":"D4"},{"p":[10450,2020],"w":900,"a":0.0,"yan":-1,"tip":"tek","mentese":"-","g":"D4"},{"p":[11200,-680],"w":900,"a":90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"D4"},{"p":[11200,1120],"w":900,"a":90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"D4"},{"p":[12600,-1130],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"D4"},{"p":[12600,-230],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"D4"},{"p":[12600,670],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"D4"},{"p":[12600,1570],"w":600,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"D4"},{"p":[14550,-2480],"w":900,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"D4"},{"p":[14550,2920],"w":900,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"D4"},{"p":[8600,3200],"w":900,"a":0.0,"yan":1,"tip":"tek","mentese":"-","g":"D"},{"p":[9700,4410],"w":800,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"D"},{"p":[7550,5000],"w":1800,"a":0.0,"yan":1,"tip":"bosluk","mentese":"-","g":"D"},{"p":[5400,4100],"w":1800,"a":-90.0,"yan":-1,"tip":"cift","mentese":"-","g":"D"},{"p":[10200,11100],"w":1800,"a":180.0,"yan":-1,"tip":"cift","mentese":"-","g":"D"},{"p":[-2100,14700],"w":1000,"a":180.0,"yan":1,"tip":"bosluk","mentese":"-","g":"E3"},{"p":[-300,15450],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"E3"},{"p":[-3900,15450],"w":900,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"E3"},{"p":[-1200,16200],"w":900,"a":180.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"E3"},{"p":[-3000,16200],"w":900,"a":180.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"E3"},{"p":[-750,17600],"w":600,"a":180.0,"yan":1,"tip":"tek","mentese":"-","g":"E3"},{"p":[-1650,17600],"w":600,"a":180.0,"yan":1,"tip":"tek","mentese":"-","g":"E3"},{"p":[-2550,17600],"w":600,"a":180.0,"yan":1,"tip":"tek","mentese":"-","g":"E3"},{"p":[-3450,17600],"w":600,"a":180.0,"yan":1,"tip":"tek","mentese":"-","g":"E3"},{"p":[600,19550],"w":900,"a":180.0,"yan":-1,"tip":"tek","mentese":"-","g":"E3"},{"p":[-4800,19550],"w":900,"a":180.0,"yan":-1,"tip":"tek","mentese":"-","g":"E3"},{"p":[-1800,10250],"w":800,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"E"},{"p":[1800,12800],"w":1200,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"E"},{"p":[-3300,3690],"w":1800,"a":-13.39,"yan":-1,"tip":"cift","mentese":"-","g":"E"},{"p":[1800,6500],"w":1200,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"E"},{"p":[-9700,-4680],"w":1000,"a":-90.0,"yan":1,"tip":"bosluk","mentese":"-","g":"F5"},{"p":[-10450,-2880],"w":900,"a":180.0,"yan":1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-10450,-6480],"w":900,"a":180.0,"yan":-1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-11200,-3780],"w":900,"a":-90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"F5"},{"p":[-11200,-5580],"w":900,"a":-90.0,"yan":-1,"tip":"bosluk","mentese":"-","g":"F5"},{"p":[-12600,-3330],"w":600,"a":-90.0,"yan":1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-12600,-4230],"w":600,"a":-90.0,"yan":1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-12600,-5130],"w":600,"a":-90.0,"yan":1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-12600,-6030],"w":600,"a":-90.0,"yan":1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-14550,-1980],"w":900,"a":-90.0,"yan":-1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-14550,-7380],"w":900,"a":-90.0,"yan":-1,"tip":"tek","mentese":"-","g":"F5"},{"p":[-9300,-380],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-9300,2956],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-9300,6292],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-9300,9628],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-9300,12964],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-7800,820],"w":700,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-7800,2820],"w":700,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-7800,4820],"w":700,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-7800,6820],"w":700,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-7800,9900],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-7800,13800],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-8200,-5800],"w":900,"a":90.0,"yan":1,"tip":"tek","mentese":"-","g":"F"},{"p":[-6300,-1700],"w":1200,"a":90.0,"yan":-1,"tip":"tek","mentese":"-","g":"F"},{"p":[-12700,17700],"w":1200,"a":-135.0,"yan":1,"tip":"cift","mentese":"-","g":"F"}],"pencereler":[{"p":[-12056,-10877],"w":4600,"a":-45.51,"g":"A"},{"p":[-6170,-16870],"w":4200,"a":-45.51,"g":"A"},{"p":[-300,-19700],"w":5400,"a":0.0,"g":"B"},{"p":[4300,-19700],"w":2000,"a":0.0,"g":"B"},{"p":[-2100,-9000],"w":2400,"a":-172.41,"g":"B"},{"p":[1500,-8520],"w":1400,"a":-172.41,"g":"B"},{"p":[5700,-9500],"w":2600,"a":161.57,"g":"B"},{"p":[9400,-18700],"w":2400,"a":45.0,"g":"C"},{"p":[13450,-14650],"w":2000,"a":45.0,"g":"C"},{"p":[6900,-9900],"w":2200,"a":161.57,"g":"B"},{"p":[14700,-12100],"w":1400,"a":90.0,"g":"C"},{"p":[7000,11100],"w":2400,"a":180.0,"g":"D"},{"p":[13000,11100],"w":2400,"a":180.0,"g":"D"},{"p":[14700,8000],"w":3000,"a":90.0,"g":"D"},{"p":[5400,8000],"w":3200,"a":-90.0,"g":"D"},{"p":[5400,-500],"w":3600,"a":-90.0,"g":"D"},{"p":[-5300,4140],"w":1600,"a":-13.39,"g":"E"},{"p":[-150,3900],"w":2800,"a":14.38,"g":"E"},{"p":[1800,8000],"w":1600,"a":90.0,"g":"E"},{"p":[-14700,588],"w":1500,"a":-90.0,"g":"F"},{"p":[-14700,3924],"w":1500,"a":-90.0,"g":"F"},{"p":[-14700,7260],"w":1500,"a":-90.0,"g":"F"},{"p":[-14700,10596],"w":1500,"a":-90.0,"g":"F"},{"p":[-14700,13932],"w":1500,"a":-90.0,"g":"F"},{"p":[-8500,19700],"w":2600,"a":180.0,"g":"F"},{"p":[-11300,19100],"w":1200,"a":-135.0,"g":"F"}],"tefris":[{"t":"dik","c":[-4400,-13900],"w":700,"h":3200,"a":0,"tip":"mobilya","g":"A"},{"t":"dik","c":[-3950,-13100],"w":420,"h":420,"a":0,"tip":"mobilya","g":"A"},{"t":"dik","c":[-3950,-14700],"w":420,"h":420,"a":0,"tip":"mobilya","g":"A"},{"t":"dik","c":[-11000,-8980],"w":7400,"h":450,"a":0,"tip":"mobilya","g":"A"},{"t":"dik","c":[-12400,-10900],"w":2400,"h":450,"a":0,"tip":"mobilya","g":"A"},{"t":"dik","c":[-9600,-10900],"w":2400,"h":450,"a":0,"tip":"mobilya","g":"A"},{"t":"dik","c":[-7600,-10300],"w":2000,"h":450,"a":-45,"tip":"mobilya","g":"A"},{"t":"dik","c":[-11000,-12000],"w":1600,"h":450,"a":-45,"tip":"mobilya","g":"A"},{"t":"dik","c":[-2000,-16600],"w":1000,"h":1000,"a":0,"tip":"sergi","g":"B"},{"t":"dik","c":[700,-17000],"w":1000,"h":1000,"a":0,"tip":"sergi","g":"B"},{"t":"dik","c":[-1200,-12800],"w":1000,"h":1000,"a":0,"tip":"sergi","g":"B"},{"t":"dik","c":[1600,-12000],"w":1000,"h":1000,"a":0,"tip":"sergi","g":"B"},{"t":"cizgi","p":[[-2700,-11200],[-2700,-14400]],"tip":"sergi","g":"B"},{"t":"cizgi","p":[[1900,-15800],[1900,-13600]],"tip":"sergi","g":"B"},{"t":"dik","c":[4900,-15000],"w":2000,"h":600,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[4800,-18400],"w":1400,"h":800,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[3350,-15200],"w":400,"h":1600,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[7650,-17000],"w":1200,"h":400,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[7650,-14600],"w":1200,"h":400,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[4300,-11300],"w":1400,"h":700,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[4300,-10700],"w":420,"h":420,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[4300,-11950],"w":420,"h":420,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[7000,-11700],"w":1400,"h":700,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[7000,-11100],"w":420,"h":420,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[7000,-12350],"w":420,"h":420,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[5700,-13650],"w":2600,"h":650,"a":0,"tip":"mobilya","g":"B"},{"t":"dik","c":[11550,-9570],"w":420,"h":650,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[11400,-10420],"w":500,"h":450,"a":0,"tip":"islak","g":"C5"},{"t":"donme","c":[10600,-9920],"r":750,"g":"C5"},{"t":"dik","c":[11550,-4870],"w":420,"h":650,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[11400,-4020],"w":500,"h":450,"a":0,"tip":"islak","g":"C5"},{"t":"donme","c":[10600,-4520],"r":750,"g":"C5"},{"t":"dik","c":[13750,-8570],"w":380,"h":560,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[13750,-7670],"w":380,"h":560,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[13750,-6770],"w":380,"h":560,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[13750,-5870],"w":380,"h":560,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[11600,-8770],"w":450,"h":480,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[12250,-8770],"w":450,"h":480,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[11600,-5670],"w":450,"h":480,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[12250,-5670],"w":450,"h":480,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[13950,-10320],"w":600,"h":500,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[13900,-4820],"w":700,"h":500,"a":0,"tip":"mobilya","g":"C5"},{"t":"dik","c":[13900,-4020],"w":500,"h":500,"a":0,"tip":"mobilya","g":"C5"},{"t":"sft","p":[[14100,-9020],[14100,-5420],[14400,-5420],[14400,-9020]],"g":"C5"},{"t":"dik","c":[7800,-7850],"w":3000,"h":600,"a":0,"tip":"mobilya","g":"C"},{"t":"daire","c":[6900,-8500],"r":200,"tip":"mobilya","g":"C"},{"t":"daire","c":[7700,-8500],"r":200,"tip":"mobilya","g":"C"},{"t":"daire","c":[8500,-8500],"r":200,"tip":"mobilya","g":"C"},{"t":"daire","c":[9300,-8500],"r":200,"tip":"mobilya","g":"C5"},{"t":"dik","c":[8150,-3950],"w":3000,"h":600,"a":0,"tip":"islak","g":"C"},{"t":"dik","c":[9350,-5600],"w":600,"h":2600,"a":0,"tip":"islak","g":"C5"},{"t":"dik","c":[6000,-3950],"w":1100,"h":400,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10300,-12400],"w":800,"h":800,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10300,-11720.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10300,-13080.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10980.0,-12400],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[9620.0,-12400],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[12650,-12300],"w":800,"h":800,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[12650,-11620.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[12650,-12980.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[13330.0,-12300],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[11970.0,-12300],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10200,-14900],"w":800,"h":800,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10200,-14220.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10200,-15580.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10880.0,-14900],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[9520.0,-14900],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[12450,-14600],"w":700,"h":700,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[13060.0,-14600],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[11840.0,-14600],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[9500,-17200],"w":700,"h":700,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[10110.0,-17200],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[8890.0,-17200],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[11550,-2130],"w":420,"h":650,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[11400,-2980],"w":500,"h":450,"a":0,"tip":"islak","g":"D4"},{"t":"donme","c":[10600,-2480],"r":750,"g":"D4"},{"t":"dik","c":[11550,2570],"w":420,"h":650,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[11400,3420],"w":500,"h":450,"a":0,"tip":"islak","g":"D4"},{"t":"donme","c":[10600,2920],"r":750,"g":"D4"},{"t":"dik","c":[13750,-1130],"w":380,"h":560,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[13750,-230],"w":380,"h":560,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[13750,670],"w":380,"h":560,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[13750,1570],"w":380,"h":560,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[11600,-1330],"w":450,"h":480,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[12250,-1330],"w":450,"h":480,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[11600,1770],"w":450,"h":480,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[12250,1770],"w":450,"h":480,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[13950,-2880],"w":600,"h":500,"a":0,"tip":"islak","g":"D4"},{"t":"dik","c":[13900,2620],"w":700,"h":500,"a":0,"tip":"mobilya","g":"D4"},{"t":"dik","c":[13900,3420],"w":500,"h":500,"a":0,"tip":"mobilya","g":"D4"},{"t":"sft","p":[[14100,-1580],[14100,2020],[14400,2020],[14400,-1580]],"g":"D4"},{"t":"dik","c":[7300,6900],"w":1600,"h":800,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[6850,6280],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[6850,7520],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[7750,6280],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[7750,7520],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[7300,9400],"w":1600,"h":800,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[6850,8780],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[6850,10020],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[7750,8780],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[7750,10020],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10500,6900],"w":1600,"h":800,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10050,6280],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10050,7520],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10950,6280],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10950,7520],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10500,9400],"w":1600,"h":800,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10050,8780],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10050,10020],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10950,8780],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[10950,10020],"w":340,"h":340,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[13300,8300],"w":1200,"h":600,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[14200,6600],"w":400,"h":2400,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[7600,3480],"w":1800,"h":450,"a":0,"tip":"islak","g":"D"},{"t":"dik","c":[7600,-3080],"w":3600,"h":450,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[5950,-400],"w":450,"h":4800,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[8300,-1300],"w":2000,"h":800,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[8300,1500],"w":2000,"h":800,"a":0,"tip":"mobilya","g":"D"},{"t":"dik","c":[250,16550],"w":420,"h":650,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[1100,16400],"w":500,"h":450,"a":0,"tip":"islak","g":"E3"},{"t":"donme","c":[600,15600],"r":750,"g":"E3"},{"t":"dik","c":[-4450,16550],"w":420,"h":650,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-5300,16400],"w":500,"h":450,"a":0,"tip":"islak","g":"E3"},{"t":"donme","c":[-4800,15600],"r":750,"g":"E3"},{"t":"dik","c":[-750,18750],"w":380,"h":560,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-1650,18750],"w":380,"h":560,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-2550,18750],"w":380,"h":560,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-3450,18750],"w":380,"h":560,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-550,16600],"w":450,"h":480,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-550,17250],"w":450,"h":480,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-3650,16600],"w":450,"h":480,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-3650,17250],"w":450,"h":480,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[1000,18950],"w":600,"h":500,"a":0,"tip":"islak","g":"E3"},{"t":"dik","c":[-4500,18900],"w":700,"h":500,"a":0,"tip":"mobilya","g":"E3"},{"t":"dik","c":[-5300,18900],"w":500,"h":500,"a":0,"tip":"mobilya","g":"E3"},{"t":"sft","p":[[-300,19100],[-3900,19100],[-3900,19400],[-300,19400]],"g":"E3"},{"t":"dik","c":[-4000,6300],"w":2400,"h":1000,"a":0,"tip":"tezgah","g":"E"},{"t":"daire","c":[-4600,5500],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-4600,7100],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-3400,5500],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-3400,7100],"r":190,"tip":"mobilya","g":"E"},{"t":"dik","c":[-4000,9000],"w":2400,"h":1000,"a":0,"tip":"tezgah","g":"E"},{"t":"daire","c":[-4600,8200],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-4600,9800],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-3400,8200],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-3400,9800],"r":190,"tip":"mobilya","g":"E"},{"t":"dik","c":[-4000,11700],"w":2400,"h":1000,"a":0,"tip":"tezgah","g":"E"},{"t":"daire","c":[-4600,10900],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-4600,12500],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-3400,10900],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-3400,12500],"r":190,"tip":"mobilya","g":"E"},{"t":"dik","c":[-150,6800],"w":2400,"h":1000,"a":0,"tip":"tezgah","g":"E"},{"t":"daire","c":[-750,6000],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[-750,7600],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[450,6000],"r":190,"tip":"mobilya","g":"E"},{"t":"daire","c":[450,7600],"r":190,"tip":"mobilya","g":"E"},{"t":"dik","c":[-5850,13000],"w":400,"h":2600,"a":0,"tip":"mobilya","g":"E"},{"t":"dik","c":[-150,8900],"w":1400,"h":600,"a":0,"tip":"mobilya","g":"E"},{"t":"dik","c":[0,12850],"w":3000,"h":450,"a":0,"tip":"mobilya","g":"E"},{"t":"dik","c":[1150,12850],"w":450,"h":3000,"a":0,"tip":"mobilya","g":"E"},{"t":"dik","c":[-11550,-2330],"w":420,"h":650,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-11400,-1480],"w":500,"h":450,"a":0,"tip":"islak","g":"F5"},{"t":"donme","c":[-10600,-1980],"r":750,"g":"F5"},{"t":"dik","c":[-11550,-7030],"w":420,"h":650,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-11400,-7880],"w":500,"h":450,"a":0,"tip":"islak","g":"F5"},{"t":"donme","c":[-10600,-7380],"r":750,"g":"F5"},{"t":"dik","c":[-13750,-3330],"w":380,"h":560,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-13750,-4230],"w":380,"h":560,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-13750,-5130],"w":380,"h":560,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-13750,-6030],"w":380,"h":560,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-11600,-3130],"w":450,"h":480,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-12250,-3130],"w":450,"h":480,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-11600,-6230],"w":450,"h":480,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-12250,-6230],"w":450,"h":480,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-13950,-1580],"w":600,"h":500,"a":0,"tip":"islak","g":"F5"},{"t":"dik","c":[-13900,-7080],"w":700,"h":500,"a":0,"tip":"mobilya","g":"F5"},{"t":"dik","c":[-13900,-7880],"w":500,"h":500,"a":0,"tip":"mobilya","g":"F5"},{"t":"sft","p":[[-14100,-2880],[-14100,-6480],[-14400,-6480],[-14400,-2880]],"g":"F5"},{"t":"dik","c":[-13350,-450],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-13350,1626],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-9900,588.0],"w":500,"h":1600,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-13350,2886],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-13350,4962],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-9900,3924.0],"w":500,"h":1600,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-13350,6222],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-13350,8298],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-9900,7260.0],"w":500,"h":1600,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-13350,9558],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-13350,11634],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-9900,10596.0],"w":500,"h":1600,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-13350,12894],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-13350,14970],"w":2000,"h":900,"a":0,"tip":"ranza","g":"F"},{"t":"dik","c":[-9900,13932.0],"w":500,"h":1600,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-6850,820],"w":800,"h":800,"a":0,"tip":"islak","g":"F"},{"t":"dik","c":[-6850,2820],"w":800,"h":800,"a":0,"tip":"islak","g":"F"},{"t":"dik","c":[-6850,4820],"w":800,"h":800,"a":0,"tip":"islak","g":"F"},{"t":"dik","c":[-6850,6820],"w":800,"h":800,"a":0,"tip":"islak","g":"F"},{"t":"dik","c":[-6800,9900],"w":600,"h":1800,"a":0,"tip":"islak","g":"F"},{"t":"dik","c":[-7000,17000],"w":600,"h":2600,"a":0,"tip":"islak","g":"F"},{"t":"dik","c":[-9300,18200],"w":1200,"h":800,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-9300,18880.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-9300,17520.0],"w":420,"h":420,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-8420.0,18200],"w":420,"h":420,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-10180.0,18200],"w":420,"h":420,"a":0,"tip":"mobilya","g":"F"},{"t":"dik","c":[-12000,16400],"w":2000,"h":800,"a":0,"tip":"mobilya","g":"F"},{"t":"agac","c":[-1400,-2200],"r":1300,"g":"-"},{"t":"agac","c":[2600,900],"r":1300,"g":"-"},{"t":"agac","c":[-2600,1500],"r":1300,"g":"-"},{"t":"agac","c":[-12500,-14700],"r":1900,"g":"-"},{"t":"agac","c":[-7300,-18200],"r":1700,"g":"-"},{"t":"agac","c":[7600,17800],"r":1500,"g":"-"},{"t":"agac","c":[13300,12600],"r":1300,"g":"-"},{"t":"agac","c":[3600,17500],"r":1100,"g":"-"},{"t":"dik","c":[0,-4500],"w":3600,"h":500,"a":0,"tip":"mobilya","g":"-"},{"t":"dik","c":[-3000,-1000],"w":500,"h":2400,"a":0,"tip":"mobilya","g":"-"},{"t":"daire","c":[8200,15200],"r":1300,"tip":"oyun","g":"-"},{"t":"dik","c":[12000,13600],"w":3000,"h":800,"a":30,"tip":"oyun","g":"-"},{"t":"dik","c":[10500,17700],"w":3200,"h":1400,"a":0,"tip":"oyun","g":"-"},{"t":"dik","c":[11800,-18450],"w":700,"h":700,"a":0,"tip":"mobilya","g":"-"},{"t":"dik","c":[12410.0,-18450],"w":420,"h":420,"a":0,"tip":"mobilya","g":"-"},{"t":"dik","c":[11190.0,-18450],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[13700,-16400],"w":700,"h":700,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[14310.0,-16400],"w":420,"h":420,"a":0,"tip":"mobilya","g":"-"},{"t":"dik","c":[13090.0,-16400],"w":420,"h":420,"a":0,"tip":"mobilya","g":"C"},{"t":"dik","c":[-11000,-16900],"w":2400,"h":500,"a":45,"tip":"mobilya","g":"-"}],"acik":{"avlu":[[-6300,-8400],[-3600,-9200],[2400,-8400],[5400,-9400],[5400,11100],[1800,11100],[1800,4400],[-2100,3400],[-6300,4400]],"gecit":[[1800,11100],[5400,11100],[5400,19700],[1800,19700]],"park":[[5700,11400],[14400,11400],[14400,16200],[11200,19400],[5700,19400]],"galeri":[[[-3600,-9200],[2400,-8400],[5400,-9400],[5400,-7000],[2400,-6000],[-3600,-6800],[-3600,-9200]],[[-6300,-8400],[-3900,-8400],[-3900,3800],[-6300,4400]]]},"kotlar":[{"p":[-7000,-12000],"z":"±0.00","tip":"ic"},{"p":[2000,-3000],"z":"-0.05","tip":"dis"},{"p":[-11300,-18000],"z":"-0.15","tip":"dis"},{"p":[9500,13000],"z":"-0.10","tip":"dis"},{"p":[3600,14800],"z":"-0.10","tip":"dis"}],"program":{"A1":{"ad":"Lobi","m2":26},"A2":{"ad":"Herkese açık bekleme","m2":26},"A3":{"ad":"Teknik oda","m2":8},"B1":{"ad":"Sergi alanı","m2":60},"B2":{"ad":"Satış alanı","m2":25},"B3":{"ad":"Satış deposu","m2":5},"B4":{"ad":"Danışma alanı","m2":20},"C1":{"ad":"Kafe oturma","m2":28},"C2":{"ad":"Bar ve servis","m2":8},"C3":{"ad":"Hazırlık mutfağı","m2":12},"C4":{"ad":"Kafe deposu","m2":4},"C5":{"ad":"WC çekirdeği","m2":34},"D1":{"ad":"Çocuk atölyesi","m2":53},"D2":{"ad":"Çocuk atölyesi malzeme","m2":5},"D3":{"ad":"Veli bekleme","m2":26},"D4":{"ad":"WC çekirdeği","m2":34},"E1":{"ad":"Yetişkin atölyesi","m2":60},"E2":{"ad":"Yetişkin atölyesi malzeme","m2":5},"E3":{"ad":"WC çekirdeği","m2":34},"E4":{"ad":"Depo","m2":12},"F1":{"ad":"Konaklama odaları","m2":90},"F2":{"ad":"Ortak salon ve mini mutfak","m2":20},"F3":{"ad":"Duşlar","m2":10},"F4":{"ad":"Çamaşır ve temizlik","m2":5},"F5":{"ad":"WC çekirdeği","m2":34}},"hatlar":[],"notlar":[],"dis":300,"plan_alan":{"A1r|RÜZGÂRLIK":5.5,"A1|LOBİ":23.0,"A2|BEKLEME":25.5,"B1|SERGİ":66.4,"B2|SATIŞ":22.2,"B3|DEPO":4.3,"B4|DANIŞMA":23.2,"C5|ENG.WC":3.6,"C5|KADIN":2.2,"C5|ERKEK":2.2,"C5|KORİDOR":4.9,"C5|TEMİZLİK":4.2,"C5|ÇÖP/TES.":4.2,"C5|K":1.1,"C5|E":1.1,"C1|KAFE":34.4,"C2|BAR":8.0,"C3|MUTFAK":11.2,"C4|DEPO":2.8,"D4|ENG.WC":3.6,"D4|KADIN":2.2,"D4|ERKEK":2.2,"D4|KORİDOR":4.9,"D4|TEMİZLİK":4.2,"D4|ÇÖP/TES.":4.2,"D4|K":1.1,"D4|E":1.1,"D3|VELİ BEKLEME":25.8,"Dh|HOL":6.9,"D2|MALZEME":5.0,"D1|ÇOCUK ATÖLYESİ":50.2,"E3|ENG.WC":3.6,"E3|KADIN":2.2,"E3|ERKEK":2.2,"E3|KORİDOR":4.9,"E3|TEMİZLİK":4.2,"E3|ÇÖP/TES.":4.2,"E3|K":1.1,"E3|E":1.1,"E1|YETİŞKİN ATÖLYESİ":65.0,"E2|MALZEME":4.5,"E4|DEPO":11.7,"F5|ENG.WC":3.6,"F5|KADIN":2.2,"F5|ERKEK":2.2,"F5|KORİDOR":4.9,"F5|TEMİZLİK":4.2,"F5|ÇÖP/TES.":4.2,"F5|K":1.1,"F5|E":1.1,"F1|ODA 1":16.3,"F1|ODA 2":16.3,"F1|ODA 3":16.3,"F1|ODA 4":16.3,"F1|ODA 5":16.3,"F3|E.DUŞ":2.2,"F3|DUŞ":2.5,"A3|TEKNİK":7.6,"F4|ÇAMAŞIR":5.5,"Fd|DOLAP":4.6,"Fk|KORİDOR":38.1,"F2|SALON + MUTFAK":22.7}};
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const KOLEK = ["pavyonlar","cekirdekler","bolmeler","mekanlar","kapilar","pencereler","tefris","hatlar","notlar"];
+const ANAHTAR = "kampus-duzen-" + V0.surum;
+const kopya = o => JSON.parse(JSON.stringify(o));
+const ilk = {}; for (const k of KOLEK) ilk[k] = kopya(V0[k] || []);
+ilk.acik = kopya(V0.acik);
+let S = kopya(ilk);
+try { const k = JSON.parse(localStorage.getItem(ANAHTAR) || "null"); if (k && k.pavyonlar) S = Object.assign(kopya(ilk), k); } catch (e) {}
+
+// ---------------- geometri
+const sn = v => $("yasla").checked ? Math.round(v / 300) * 300 : Math.round(v / 10) * 10;
+const alan = P => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+const icinde = (p, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+const segUzak = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1; let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L; t = Math.max(0, Math.min(1, t)); const x = a[0] + t * dx, y = a[1] + t * dy; return [Math.hypot(p[0] - x, p[1] - y), [x, y], t]; };
+const merkezi = P => [P.reduce((s, p) => s + p[0], 0) / P.length, P.reduce((s, p) => s + p[1], 0) / P.length];
+const elemNokta = (t, o) => o.p ? (Array.isArray(o.p[0]) ? merkezi(o.p) : o.p) : o.c ? o.c : o.poly ? merkezi(o.poly) : [0, 0];
+function tasi(t, o, dx, dy) {
+  const m = p => { p[0] += dx; p[1] += dy; };
+  if (o.poly) o.poly.forEach(m);
+  if (o.O) m(o.O);
+  if (o.c) m(o.c);
+  if (o.p) { if (Array.isArray(o.p[0])) o.p.forEach(m); else m(o.p); }
+  if (t === "hatlar") { m(o.p1); m(o.p2); }
+}
+function dondur(t, o, c, d) { // d derece, c merkez
+  const r = d * Math.PI / 180, cs = Math.round(Math.cos(r) * 1e6) / 1e6, sn_ = Math.round(Math.sin(r) * 1e6) / 1e6;
+  const R = p => { const x = p[0] - c[0], y = p[1] - c[1]; p[0] = Math.round(c[0] + x * cs - y * sn_); p[1] = Math.round(c[1] + x * sn_ + y * cs); };
+  const Rv = v => { const x = v[0], y = v[1]; v[0] = Math.round(x * cs - y * sn_); v[1] = Math.round(x * sn_ + y * cs); };
+  if (o.poly) o.poly.forEach(R);
+  if (o.O) { R(o.O); Rv(o.u); Rv(o.v); }
+  if (o.c) R(o.c);
+  if (o.p) { if (Array.isArray(o.p[0])) o.p.forEach(R); else R(o.p); }
+  if (o.a !== undefined) o.a = ((o.a + d) % 360 + 360) % 360;
+}
+// grup uyeleri: pavyon ya da cekirdek ile birlikte tasinanlar
+const UYE = ["bolmeler","mekanlar","kapilar","pencereler","tefris"];
+const uyeler = g => { const L = []; for (const t of UYE) S[t].forEach(o => { if (o.g === g) L.push([t, o]); });
+  const pv = S.pavyonlar.find(v => v.kod === g); // pavyon icindeki WC cekirdekleri de gelir
+  if (pv) for (const c of S.cekirdekler) if (icinde(merkezi(c.poly), pv.poly)) { L.push(["cekirdekler", c]); for (const t of UYE) S[t].forEach(o => { if (o.g === c.kod) L.push([t, o]); }); }
+  return L; };
+// yeni ogeyi icinde kaldigi pavyon/cekirdege bagla
+function grupBul(p) {
+  for (const c of S.cekirdekler) if (icinde(p, c.poly)) return c.kod;
+  for (const v of S.pavyonlar) if (icinde(p, v.poly)) return v.kod;
+  let best = "-", d = 1500; for (const v of S.pavyonlar) for (let i = 0; i < v.poly.length; i++) { const u = segUzak(p, v.poly[i], v.poly[(i + 1) % v.poly.length])[0]; if (u < d) { d = u; best = v.kod; } }
+  return best;
+}
+// tum duvar segmentleri (yaslama / kapi yonu)
+function duvarSeg() {
+  const L = [];
+  for (const v of S.pavyonlar) for (let i = 0; i < v.poly.length; i++) L.push([v.poly[i], v.poly[(i + 1) % v.poly.length], "dis"]);
+  for (const b of S.bolmeler) if (b.tip !== "sanal") L.push([b.p[0], b.p[1], "ic"]);
+  return L;
+}
+function enYakinDuvar(p, esik = 900) {
+  let best = null, d = esik;
+  for (const s of duvarSeg()) { const [u, q] = segUzak(p, s[0], s[1]); if (u < d) { d = u; best = {s, q}; } }
+  return best;
+}
+// kose yaslama: diger pavyon kose/kenarlarina 400 mm icinde
+function koseYasla(p, haric) {
+  let best = null, d = 400;
+  for (const v of S.pavyonlar) { if (v === haric) continue; for (const q of v.poly) { const u = Math.hypot(p[0] - q[0], p[1] - q[1]); if (u < d) { d = u; best = [q[0], q[1]]; } } }
+  if (best) return best;
+  d = 250;
+  for (const v of S.pavyonlar) { if (v === haric) continue; for (let i = 0; i < v.poly.length; i++) { const [u, q] = segUzak(p, v.poly[i], v.poly[(i + 1) % v.poly.length]); if (u < d) { d = u; best = [Math.round(q[0]), Math.round(q[1])]; } } }
+  return best || [sn(p[0]), sn(p[1])];
+}
+
+// ---------------- gecmis
+let gecmis = [JSON.stringify(S)], gi = 0;
+function kaydet() {
+  const j = JSON.stringify(S); if (j === gecmis[gi]) return;
+  gecmis = gecmis.slice(0, gi + 1); gecmis.push(j); if (gecmis.length > 80) gecmis.shift(); gi = gecmis.length - 1;
+  try { localStorage.setItem(ANAHTAR, j); } catch (e) {}
+  degisimYaz(); ucPlanla();
+}
+function git(d) { const n = gi + d; if (n < 0 || n >= gecmis.length) return; gi = n; S = JSON.parse(gecmis[gi]); sec = null; try { localStorage.setItem(ANAHTAR, gecmis[gi]); } catch (e) {} ciz(); degisimYaz(); ucPlanla(); }
+
+// ---------------- secim / arac
+let arac = "sec", sec = null; // sec = {t, i}
+const IPUCU = {
+  sec: "Tıkla: seç · sürükle: taşı (pavyon içindekilerle birlikte taşınır) · köşe tutamağı: köşeyi taşı · kenara çift tıkla: köşe ekle · <kbd>R</kbd> döndür · <kbd>F</kbd> kapı yönünü çevir · <kbd>Del</kbd> sil · tekerlek: yakınlaştır · boşluk+sürükle: kaydır",
+  duvar: "Sürükle: yeni bölme duvarı · uçlar mevcut duvarlara yaslanır · <kbd>Shift</kbd>: serbest açı",
+  kapi: "Bir duvarın üstüne tıkla: 90 cm kapı eklenir · sonra panelden genişlik ve tipi değiştir",
+  mekan: "Tıkla: yeni mekân adı bırak (alan Claude'da hesaplanır)",
+  not: "Tıkla: not iğnesi bırak, panelde ne değişmesi gerektiğini yaz",
+  kesit: "Sürükle: kesit hattı (kırmızı) · uçları taşı · oka tıkla: bakış yönünü çevir",
+  gorunus: "Sürükle: görünüş hattı (mavi) · ok bakış yönünü gösterir",
+};
+function aracSec(a) {
+  arac = a; $("planWrap").dataset.arac = a;
+  document.querySelectorAll("[data-arac]").forEach(b => { if (b.tagName === "BUTTON") b.setAttribute("aria-pressed", b.dataset.arac === a); });
+  $("ipucu").innerHTML = IPUCU[a]; ciz();
+}
+document.querySelectorAll("button[data-arac]").forEach(b => b.onclick = () => aracSec(b.dataset.arac));
+
+// ---------------- plan cizimi
+const svg = $("plan"), wrap = $("planWrap");
+let vb = {x: -24000, y: -27000, w: 48000, h: 54000};
+const P2 = p => `${p[0]},${-p[1]}`;
+const yol = pts => "M" + pts.map(P2).join("L") + "Z";
+const cizgi = pts => "M" + pts.map(P2).join("L");
+function vbUygula() {
+  const r = wrap.getBoundingClientRect(), ar = r.width / Math.max(r.height, 1);
+  if (vb.w / vb.h > ar) { const h = vb.w / ar; vb.y += (vb.h - h) / 2; vb.h = h; } else { const w = vb.h * ar; vb.x += (vb.w - w) / 2; vb.w = w; }
+  svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  $("olcum").textContent = `ekranda ≈ 1/${Math.round(vb.w / (r.width * 0.2646))}`;
+}
+function sigdir() { vb = {x: -22000, y: -26500, w: 44000, h: 52000}; vbUygula(); ciz(); }
+const px = () => vb.w / Math.max(wrap.clientWidth, 1); // 1 ekran pikseli kac mm
+function kapiYol(k) {
+  const a = k.a * Math.PI / 180, t = [Math.cos(a), Math.sin(a)], n = [-t[1] * k.yan, t[0] * k.yan], w = k.w, p = k.p;
+  const kan = k.tip === "tek" ? [[k.mentese === "+" ? 1 : -1, w]] : k.tip === "cift" ? [[-1, w / 2], [1, w / 2]] : [];
+  let d = "";
+  for (const [s, L] of kan) {
+    const h = [p[0] + s * t[0] * w / 2, p[1] + s * t[1] * w / 2], e = [h[0] + n[0] * L, h[1] + n[1] * L], j = [h[0] - s * t[0] * L, h[1] - s * t[1] * L];
+    const sw = ((t[0] * n[1] - t[1] * n[0]) * -s) > 0 ? 0 : 1;
+    d += `M${P2(h)}L${P2(e)}A${L} ${L} 0 0 ${sw} ${P2(j)}`;
+  }
+  return d;
+}
+function rect(p, a, L, T) { // merkez p, yon a (derece), boy L, kalinlik T
+  const r = a * Math.PI / 180, t = [Math.cos(r), Math.sin(r)], n = [-t[1], t[0]];
+  return [[p[0] - t[0] * L / 2 - n[0] * T / 2, p[1] - t[1] * L / 2 - n[1] * T / 2], [p[0] + t[0] * L / 2 - n[0] * T / 2, p[1] + t[1] * L / 2 - n[1] * T / 2],
+          [p[0] + t[0] * L / 2 + n[0] * T / 2, p[1] + t[1] * L / 2 + n[1] * T / 2], [p[0] - t[0] * L / 2 + n[0] * T / 2, p[1] - t[1] * L / 2 + n[1] * T / 2]];
+}
+function tefrisCiz(t) {
+  const st = `stroke="#9a9a9a" stroke-width="1" vector-effect="non-scaling-stroke"`;
+  if (t.t === "dik") return `<path d="${yol(rect(t.c, t.a || 0, t.w, t.h))}" fill="${t.tip === "islak" ? "#fff" : "#ededed"}" ${st}/>`;
+  if (t.t === "daire") return `<circle cx="${t.c[0]}" cy="${-t.c[1]}" r="${t.r}" fill="#ededed" ${st}/>`;
+  if (t.t === "cizgi") return `<path d="${cizgi(t.p)}" fill="none" stroke="#777" stroke-width="80"/>`;
+  if (t.t === "donme") return `<circle cx="${t.c[0]}" cy="${-t.c[1]}" r="${t.r}" fill="none" ${st} stroke-dasharray="4 3"/>`;
+  if (t.t === "sft") return `<path d="${yol(t.p)}" fill="#fff" stroke="#111" stroke-width="1" vector-effect="non-scaling-stroke"/><path d="${cizgi([t.p[0], t.p[2]])}M${P2(t.p[1])}L${P2(t.p[3])}" stroke="#111" stroke-width=".6" vector-effect="non-scaling-stroke"/>`;
+  if (t.t === "agac") { let s = `<circle cx="${t.c[0]}" cy="${-t.c[1]}" r="${t.r}" fill="none" ${st}/><circle cx="${t.c[0]}" cy="${-t.c[1]}" r="60" fill="#9a9a9a"/>`; for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; s += `<path d="M${t.c[0] + .35 * t.r * Math.cos(a)},${-(t.c[1] + .35 * t.r * Math.sin(a))}L${t.c[0] + .8 * t.r * Math.cos(a)},${-(t.c[1] + .8 * t.r * Math.sin(a))}" ${st}/>`; } return s; }
+  return "";
+}
+function ciz() {
+  const k1 = px(), cevre = $("cevreGoster").checked, tefTas = $("tefrisSec").checked && arac === "sec", secOk = arac === "sec";
+  const pe = on => on ? "" : ` pointer-events="none"`;
+  let s = `<defs><pattern id="tar" width="900" height="900" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="900" stroke="#c9c9c9" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern>
+  <pattern id="nok" width="500" height="500" patternUnits="userSpaceOnUse"><circle cx="250" cy="250" r="45" fill="#888"/></pattern>
+  <pattern id="izg" width="1200" height="1200" patternUnits="userSpaceOnUse"><path d="M0 0H1200M0 0V1200" stroke="#e4e4e4" stroke-width="1" vector-effect="non-scaling-stroke"/></pattern>`;
+  for (const v of S.pavyonlar) s += `<clipPath id="cl-${v.kod}"><path d="${yol(v.poly)}"/></clipPath>`;
+  s += `</defs>`;
+  // cevre
+  if (cevre) {
+    for (const r of V0.yollar) s += `<path d="${yol(r.o)}${r.i.map(yol).join("")}" fill="#f1f1f1" stroke="#bbb" stroke-width="1" vector-effect="non-scaling-stroke" fill-rule="evenodd" pointer-events="none"/>`;
+    for (const b of V0.binalar) s += `<path d="${yol(b.o)}" fill="url(#tar)" stroke="#aaa" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+    const A = V0.akslar;
+    s += `<g stroke="#bbb" stroke-width="1" vector-effect="non-scaling-stroke" stroke-dasharray="14 4 2 4" pointer-events="none"><path d="M${A.bati},${-30000}V30000M${A.dogu},${-30000}V30000M-30000,${-A.kuzey}H30000M-30000,${-A.guney}H30000" vector-effect="non-scaling-stroke"/></g>`;
+  }
+  // parsel + acik alanlar
+  s += `<path d="${yol(V0.parsel)}" fill="url(#izg)" stroke="#111" stroke-width="1.2" stroke-dasharray="16 4 2 4" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+  const A_ = S.acik;
+  s += `<path d="${yol(A_.park)}" fill="url(#nok)" stroke="#555" stroke-width="1" stroke-dasharray="6 3" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+  for (const g of A_.galeri) s += `<path d="${yol(g)}" fill="none" stroke="#999" stroke-width="1" stroke-dasharray="6 4" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+  // pavyon zemin (tiklanabilir)
+  for (const [i, v] of S.pavyonlar.entries()) s += `<path d="${yol(v.poly)}" fill="${sec && sec.t === "pavyonlar" && sec.i === i ? "#fff6f7" : "#fff"}" data-k="pavyonlar:${i}"${pe(secOk)}/>`;
+  // tefris
+  s += `<g${pe(tefTas)}>`;
+  for (const [i, t] of S.tefris.entries()) s += `<g data-k="tefris:${i}">${tefrisCiz(t)}</g>`;
+  s += `</g>`;
+  // cekirdek alanlari (islak hacim tonu)
+  for (const [i, c] of S.cekirdekler.entries()) s += `<path d="${yol(c.poly)}" fill="#f4f4f4" data-k="cekirdekler:${i}"${pe(secOk)}/>`;
+  // bolmeler
+  for (const [i, b] of S.bolmeler.entries()) {
+    const d = cizgi(b.p);
+    if (b.tip === "duvar") s += `<path d="${d}" stroke="#111" stroke-width="${b.k}" stroke-linecap="square" fill="none"/>`;
+    else if (b.tip === "cam") s += `<path d="${d}" stroke="#111" stroke-width="${Math.max(b.k, 80)}" fill="none"/><path d="${d}" stroke="#fff" stroke-width="${Math.max(b.k, 80) - 40}" fill="none"/>`;
+    else s += `<path d="${d}" stroke="#777" stroke-width="1.2" stroke-dasharray="2 4" vector-effect="non-scaling-stroke" fill="none"/>`;
+    s += `<path d="${d}" stroke="transparent" stroke-width="${Math.max(10 * k1, 300)}" fill="none" data-k="bolmeler:${i}"${pe(secOk)}/>`;
+  }
+  // dis duvarlar (pavyon icine dogru 30 cm poche)
+  for (const v of S.pavyonlar) s += `<path d="${yol(v.poly)}" fill="none" stroke="#111" stroke-width="${V0.dis * 2}" stroke-linejoin="miter" clip-path="url(#cl-${v.kod})" pointer-events="none"/>`;
+  // acikliklar: once beyaz maske, sonra simge
+  for (const k of S.kapilar) s += `<path d="${yol(rect(k.p, k.a, k.w, 640))}" fill="#fff" pointer-events="none"/>`;
+  for (const p of S.pencereler) s += `<path d="${yol(rect(p.p, p.a, p.w, 300))}" fill="#fff" stroke="#111" stroke-width=".8" vector-effect="non-scaling-stroke" pointer-events="none"/><path d="${cizgi([rect(p.p, p.a, p.w, 0)[0], rect(p.p, p.a, p.w, 0)[1]])}" stroke="#111" stroke-width=".8" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+  for (const [i, k] of S.kapilar.entries()) {
+    s += `<path d="${kapiYol(k)}" fill="none" stroke="#111" stroke-width=".9" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+    s += `<path d="${yol(rect(k.p, k.a, k.w, 700))}" fill="transparent" data-k="kapilar:${i}"${pe(secOk)}/>`;
+  }
+  for (const [i, p] of S.pencereler.entries()) s += `<path d="${yol(rect(p.p, p.a, p.w, 500))}" fill="transparent" data-k="pencereler:${i}"${pe(secOk)}/>`;
+  // girisler
+  for (const g of V0.girisler) {
+    const L = 2600 + (5 - g.kademe) * 500, e = [g.p[0] + g.yon[0] * L, g.p[1] + g.yon[1] * L];
+    s += `<path d="M${P2(e)}L${P2(g.p)}" stroke="#111" stroke-width="${1 + (5 - g.kademe) * .5}" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+    s += `<circle cx="${e[0] + g.yon[0] * 700}" cy="${-(e[1] + g.yon[1] * 700)}" r="${600}" fill="#fff" stroke="#111" stroke-width="1" vector-effect="non-scaling-stroke" pointer-events="none"/><text x="${e[0] + g.yon[0] * 700}" y="${-(e[1] + g.yon[1] * 700) + 230}" font-size="620" font-weight="700" text-anchor="middle" pointer-events="none">${g.ad}</text>`;
+  }
+  // mekan adlari
+  const fs = Math.max(330, 11 * k1);
+  for (const [i, m] of S.mekanlar.entries()) {
+    const f = m.kucuk ? fs * .62 : fs, al = !m.kucuk && V0.plan_alan && V0.plan_alan[m.kod + "|" + m.ad] !== undefined && !m.yeni ? `${V0.plan_alan[m.kod + "|" + m.ad].toFixed(1)} m²` : "";
+    s += `<g data-k="mekanlar:${i}"${pe(secOk)}><text x="${m.p[0]}" y="${-m.p[1]}" font-size="${f}" font-weight="${m.kucuk ? 500 : 750}" text-anchor="middle" fill="${m.yeni ? "#e08a00" : "#111"}" paint-order="stroke" stroke="#fff" stroke-width="${f * .25}">${esc(m.ad)}</text>`;
+    if (al) s += `<text x="${m.p[0]}" y="${-m.p[1] + f * 1.15}" font-size="${f * .72}" text-anchor="middle" fill="#555" paint-order="stroke" stroke="#fff" stroke-width="${f * .2}">${al}</text>`;
+    s += `</g>`;
+  }
+  // pavyon kodlari (kose)
+  for (const v of S.pavyonlar) { const c = merkezi(v.poly); s += `<text x="${c[0]}" y="${-c[1] - fs * 1.9}" font-size="${fs * .8}" text-anchor="middle" fill="#bbb" font-weight="800" pointer-events="none">${v.kod}</text>`; }
+  // notlar
+  for (const [i, n] of S.notlar.entries()) {
+    const r = 13 * k1, act = sec && sec.t === "notlar" && sec.i === i;
+    s += `<g data-k="notlar:${i}"${pe(secOk || arac === "not")}><circle cx="${n.p[0]}" cy="${-n.p[1]}" r="${r}" fill="#e08a00" stroke="${act ? "#111" : "#fff"}" stroke-width="2" vector-effect="non-scaling-stroke"/><text x="${n.p[0]}" y="${-n.p[1] + r * .38}" font-size="${r * 1.1}" font-weight="800" text-anchor="middle" fill="#fff">${i + 1}</text>`;
+    if (n.metin) s += `<text x="${n.p[0] + r * 1.4}" y="${-n.p[1] + r * .35}" font-size="${11 * k1}" fill="#a35f00" paint-order="stroke" stroke="#fff" stroke-width="${4 * k1}">${esc(n.metin.length > 38 ? n.metin.slice(0, 36) + "…" : n.metin)}</text>`;
+    s += `</g>`;
+  }
+  // hatlar
+  for (const [i, h] of S.hatlar.entries()) {
+    const renk = h.tur === "kesit" ? "#e4002b" : "#1a5fd0", act = sec && sec.t === "hatlar" && sec.i === i;
+    const {n, m} = hatGeo(h), L = 2200;
+    s += `<g data-k="hatlar:${i}"${pe(secOk)}><path d="M${P2(h.p1)}L${P2(h.p2)}" stroke="${renk}" stroke-width="${act ? 3 : 2}" vector-effect="non-scaling-stroke" ${h.tur === "kesit" ? 'stroke-dasharray="18 5 3 5"' : ""}/>`;
+    s += `<path d="M${P2(h.p1)}L${P2(h.p2)}" stroke="transparent" stroke-width="${12 * k1}"/>`;
+    for (const q of [h.p1, h.p2]) { const e = [q[0] + n[0] * L, q[1] + n[1] * L]; s += `<path d="M${P2(q)}L${P2(e)}" stroke="${renk}" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="${yol([e, [e[0] - n[0] * 700 + n[1] * 450, e[1] - n[1] * 700 - n[0] * 450], [e[0] - n[0] * 700 - n[1] * 450, e[1] - n[1] * 700 + n[0] * 450]])}" fill="${renk}"/>`;
+      s += `<text x="${q[0] - n[0] * 900}" y="${-(q[1] - n[1] * 900) + 300}" font-size="900" font-weight="800" fill="${renk}" text-anchor="middle">${esc(h.ad)}</text>`; }
+    s += `<circle cx="${m[0] + n[0] * 900}" cy="${-(m[1] + n[1] * 900)}" r="${Math.max(700, 12 * k1)}" fill="${renk}" fill-opacity=".14" stroke="${renk}" stroke-width="1" vector-effect="non-scaling-stroke" data-k="ok:${i}"/><path d="M${P2([m[0] + n[0] * 400, m[1] + n[1] * 400])}L${P2([m[0] + n[0] * 1400, m[1] + n[1] * 1400])}" stroke="${renk}" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/></g>`;
+  }
+  // secim vurgusu + tutamaklar
+  s += secimCiz(k1);
+  if (gecici) s += gecici;
+  svg.innerHTML = s;
+  ozellikCiz(); hatListe(); alanCiz(); kesitPlanla();
+}
+const tut = (p, k1, id, renk = "#e4002b") => `<rect x="${p[0] - 5 * k1}" y="${-p[1] - 5 * k1}" width="${10 * k1}" height="${10 * k1}" fill="#fff" stroke="${renk}" stroke-width="1.5" vector-effect="non-scaling-stroke" data-k="${id}" style="cursor:move"/>`;
+function secimCiz(k1) {
+  if (!sec) return "";
+  const o = S[sec.t] && S[sec.t][sec.i]; if (!o) return "";
+  const vur = d => `<path d="${d}" fill="none" stroke="#e4002b" stroke-width="2" vector-effect="non-scaling-stroke" stroke-dasharray="6 3" pointer-events="none"/>`;
+  let s = "";
+  if (sec.t === "pavyonlar") { s += vur(yol(o.poly)); o.poly.forEach((q, j) => s += tut(q, k1, `v:${sec.i}:${j}`)); for (let j = 0; j < o.poly.length; j++) { const a = o.poly[j], b = o.poly[(j + 1) % o.poly.length]; s += `<text x="${(a[0] + b[0]) / 2}" y="${-(a[1] + b[1]) / 2}" font-size="${10 * k1}" fill="#e4002b" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="${3 * k1}" pointer-events="none">${(Math.hypot(b[0] - a[0], b[1] - a[1]) / 10).toFixed(0)}</text>`; } }
+  else if (sec.t === "cekirdekler") s += vur(yol(o.poly));
+  else if (sec.t === "bolmeler") { s += `<path d="${cizgi(o.p)}" stroke="#e4002b" stroke-width="3" vector-effect="non-scaling-stroke" pointer-events="none"/>`; o.p.forEach((q, j) => s += tut(q, k1, `b:${sec.i}:${j}`)); const L = Math.hypot(o.p[1][0] - o.p[0][0], o.p[1][1] - o.p[0][1]); const m = merkezi(o.p); s += `<text x="${m[0]}" y="${-m[1] - 8 * k1}" font-size="${10 * k1}" fill="#e4002b" text-anchor="middle" paint-order="stroke" stroke="#fff" stroke-width="${3 * k1}" pointer-events="none">${(L / 10).toFixed(0)}</text>`; }
+  else if (sec.t === "kapilar" || sec.t === "pencereler") s += vur(yol(rect(o.p, o.a, o.w, 700)));
+  else if (sec.t === "mekanlar") s += `<circle cx="${o.p[0]}" cy="${-o.p[1]}" r="${8 * k1}" fill="none" stroke="#e4002b" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>`;
+  else if (sec.t === "tefris") { const c = elemNokta("tefris", o); s += `<circle cx="${c[0]}" cy="${-c[1]}" r="${12 * k1}" fill="none" stroke="#e4002b" stroke-width="2" vector-effect="non-scaling-stroke" pointer-events="none"/>`; }
+  else if (sec.t === "hatlar") { const renk = o.tur === "kesit" ? "#e4002b" : "#1a5fd0"; s += tut(o.p1, k1, `h:${sec.i}:1`, renk) + tut(o.p2, k1, `h:${sec.i}:2`, renk); }
+  return s;
+}
+
+// ---------------- isaretci
+const dunya = e => { const r = svg.getBoundingClientRect(); return [vb.x + (e.clientX - r.left) / r.width * vb.w, -(vb.y + (e.clientY - r.top) / r.height * vb.h)]; };
+let surukle = null, gecici = "", bosluk = false;
+const parmak = new Map(); let pinch = null;
+svg.addEventListener("pointerdown", e => {
+  parmak.set(e.pointerId, [e.clientX, e.clientY]);
+  if (parmak.size === 2) { surukle = null; gecici = ""; const [a, b] = [...parmak.values()]; pinch = {d: Math.hypot(a[0] - b[0], a[1] - b[1]), vb: {...vb}}; return; }
+  svg.setPointerCapture(e.pointerId);
+  const p = dunya(e), hedef = e.target.closest("[data-k]"), k = hedef ? hedef.dataset.k : null;
+  if (e.button === 1 || bosluk) { surukle = {tur: "pan", s: [e.clientX, e.clientY], vb: {...vb}}; wrap.classList.add("pan"); return; }
+  if (k && k.startsWith("ok:")) { const h = S.hatlar[+k.slice(3)]; h.yon = h.yon === 1 ? -1 : 1; sec = {t: "hatlar", i: +k.slice(3)}; kaydet(); ciz(); return; }
+  if (arac === "sec") {
+    if (k && /^[vbh]:/.test(k)) { const [t, i, j] = k.split(":"); surukle = {tur: "tutamak", t, i: +i, j: +j, bas: p}; return; }
+    if (k) {
+      const [t, i] = k.split(":"); sec = {t, i: +i};
+      surukle = {tur: "tasi", t, i: +i, son: p, oynadi: false};
+      ciz(); return;
+    }
+    sec = null; surukle = {tur: "pan", s: [e.clientX, e.clientY], vb: {...vb}}; wrap.classList.add("pan"); ciz(); return;
+  }
+  if (arac === "not") {
+    if (k && k.startsWith("notlar:")) { sec = {t: "notlar", i: +k.split(":")[1]}; surukle = {tur: "tasi", t: "notlar", i: sec.i, son: p}; ciz(); return; }
+    S.notlar.push({p: [Math.round(p[0]), Math.round(p[1])], metin: ""}); sec = {t: "notlar", i: S.notlar.length - 1}; kaydet(); ciz();
+    setTimeout(() => { const t = document.querySelector("#ozellik textarea"); if (t) t.focus(); }, 30); return;
+  }
+  if (arac === "mekan") {
+    const ad = prompt("Mekân adı:", "YENİ MEKÂN"); if (!ad) return;
+    S.mekanlar.push({ad: ad.toLocaleUpperCase("tr"), kod: "?", p: [sn(p[0]), sn(p[1])], kucuk: false, g: grupBul(p), yeni: true});
+    sec = {t: "mekanlar", i: S.mekanlar.length - 1}; kaydet(); aracSec("sec"); return;
+  }
+  if (arac === "kapi") {
+    const d = enYakinDuvar(p); if (!d) { $("durum").textContent = "Kapı için bir duvarın üstüne tıkla."; return; }
+    const a = Math.atan2(d.s[1][1] - d.s[0][1], d.s[1][0] - d.s[0][0]) * 180 / Math.PI;
+    S.kapilar.push({p: [Math.round(d.q[0]), Math.round(d.q[1])], w: 900, a: Math.round(a * 100) / 100, yan: 1, tip: "tek", mentese: "-", g: grupBul(d.q), yeni: true});
+    sec = {t: "kapilar", i: S.kapilar.length - 1}; kaydet(); ciz(); return;
+  }
+  // cizim araclari: duvar, kesit, gorunus
+  const yap = arac === "duvar" ? duvarUc(p, e.shiftKey) : [Math.round(p[0]), Math.round(p[1])];
+  surukle = {tur: "ciz", a: yap, b: yap};
+});
+function duvarUc(p, serbest) {
+  const d = enYakinDuvar(p, 350); if (d) return [Math.round(d.q[0]), Math.round(d.q[1])];
+  return serbest ? [Math.round(p[0]), Math.round(p[1])] : [sn(p[0]), sn(p[1])];
+}
+function dikYasla(a, b) { // en yakin duvar yonune / ona dik yasla
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy); if (L < 1) return b;
+  let best = null, bd = 6 * Math.PI / 180; const t = Math.atan2(dy, dx);
+  const ac = [0, Math.PI / 2]; for (const v of S.pavyonlar) for (let i = 0; i < v.poly.length; i++) { const p = v.poly[i], q = v.poly[(i + 1) % v.poly.length]; const c = Math.atan2(q[1] - p[1], q[0] - p[0]); ac.push(c, c + Math.PI / 2); }
+  for (const c of ac) for (const k of [-2, -1, 0, 1, 2]) { const z = c + k * Math.PI; const d = Math.abs(t - z); if (d < bd) { bd = d; best = z; } }
+  if (best === null) return b;
+  return [Math.round(a[0] + Math.cos(best) * L), Math.round(a[1] + Math.sin(best) * L)];
+}
+svg.addEventListener("pointermove", e => {
+  if (parmak.has(e.pointerId)) parmak.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch && parmak.size === 2) { const [a, b] = [...parmak.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); const f = pinch.d / Math.max(d, 1); const c = pinch.vb; vb = {x: c.x + c.w * (1 - f) / 2, y: c.y + c.h * (1 - f) / 2, w: c.w * f, h: c.h * f}; vbUygula(); return; }
+  if (!surukle) return;
+  const p = dunya(e);
+  if (surukle.tur === "pan") { const r = svg.getBoundingClientRect(), c = surukle.vb; vb.x = c.x - (e.clientX - surukle.s[0]) / r.width * c.w; vb.y = c.y - (e.clientY - surukle.s[1]) / r.height * c.h; vbUygula(); return; }
+  if (surukle.tur === "tasi") {
+    const o = S[surukle.t][surukle.i];
+    let dx = p[0] - surukle.son[0], dy = p[1] - surukle.son[1];
+    const kaba = ["pavyonlar", "cekirdekler", "bolmeler"].includes(surukle.t) && $("yasla").checked;
+    if (kaba) { dx = Math.round(dx / 300) * 300; dy = Math.round(dy / 300) * 300; } else { dx = Math.round(dx / 10) * 10; dy = Math.round(dy / 10) * 10; }
+    if (!dx && !dy) return;
+    if (surukle.t === "kapilar" || surukle.t === "pencereler") { // duvara yapisik kay
+      const yeni = [o.p[0] + dx, o.p[1] + dy], d = enYakinDuvar(yeni, 600);
+      if (d) { const a = Math.atan2(d.s[1][1] - d.s[0][1], d.s[1][0] - d.s[0][0]) * 180 / Math.PI; const fark = ((a - o.a) % 180 + 180) % 180; o.p = [Math.round(d.q[0]), Math.round(d.q[1])]; if (fark > 5 && fark < 175) o.a = Math.round(a * 100) / 100; }
+      else o.p = yeni;
+      surukle.son = p;
+    } else {
+      tasi(surukle.t, o, dx, dy);
+      if (surukle.t === "pavyonlar" || surukle.t === "cekirdekler") for (const [t, u] of uyeler(o.kod)) tasi(t, u, dx, dy);
+      surukle.son = [surukle.son[0] + dx, surukle.son[1] + dy];
+    }
+    o.degisti = true; surukle.oynadi = true; ciz(); return;
+  }
+  if (surukle.tur === "tutamak") {
+    const {t, i, j} = surukle;
+    if (t === "v") { const v = S.pavyonlar[i]; v.poly[j] = e.altKey ? [Math.round(p[0]), Math.round(p[1])] : koseYasla(p, v); v.degisti = true; }
+    if (t === "b") { const b = S.bolmeler[i]; let q = duvarUc(p, e.shiftKey); if (!e.shiftKey) { const d = enYakinDuvar(p, 350); if (!d) q = dikYasla(b.p[1 - j], [Math.round(p[0]), Math.round(p[1])]); } b.p[j] = q; b.degisti = true; }
+    if (t === "h") { const h = S.hatlar[i]; h[j === 1 ? "p1" : "p2"] = [Math.round(p[0]), Math.round(p[1])]; }
+    ciz(); return;
+  }
+  if (surukle.tur === "ciz") {
+    let b = arac === "duvar" ? duvarUc(p, e.shiftKey) : [Math.round(p[0]), Math.round(p[1])];
+    if (!e.shiftKey && !(arac === "duvar" && enYakinDuvar(p, 350))) b = dikYasla(surukle.a, b);
+    surukle.b = b;
+    const renk = arac === "kesit" ? "#e4002b" : arac === "gorunus" ? "#1a5fd0" : "#111";
+    gecici = `<path d="M${P2(surukle.a)}L${P2(b)}" stroke="${renk}" stroke-width="${arac === "duvar" ? 100 : 2}" ${arac === "duvar" ? "" : 'vector-effect="non-scaling-stroke"'} pointer-events="none"/>`;
+    const L = Math.hypot(b[0] - surukle.a[0], b[1] - surukle.a[1]);
+    $("olcum").textContent = `${(L / 10).toFixed(0)} cm`;
+    ciz();
+  }
+});
+function birak(e) {
+  parmak.delete(e.pointerId); if (parmak.size < 2) pinch = null;
+  if (!surukle) return;
+  const s = surukle; surukle = null; wrap.classList.remove("pan");
+  if (s.tur === "ciz") {
+    gecici = "";
+    const L = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]);
+    if (L > 400) {
+      if (arac === "duvar") { const m = merkezi([s.a, s.b]); S.bolmeler.push({p: [s.a, s.b], tip: "duvar", k: 100, g: grupBul(m), yeni: true}); sec = {t: "bolmeler", i: S.bolmeler.length - 1}; }
+      else { const tur = arac === "kesit" ? "kesit" : "gorunus"; const ad = yeniAd(tur); S.hatlar.push({ad, tur, p1: s.a, p2: s.b, yon: 1}); sec = {t: "hatlar", i: S.hatlar.length - 1}; }
+      kaydet();
+    }
+    ciz(); return;
+  }
+  if (s.tur === "tutamak" || (s.tur === "tasi" && s.oynadi) || s.tur === "tasi") kaydet();
+  vbUygula();
+}
+svg.addEventListener("pointerup", birak); svg.addEventListener("pointercancel", birak);
+svg.addEventListener("dblclick", e => {
+  if (arac !== "sec") return;
+  const p = dunya(e), hedef = e.target.closest("[data-k]"), k = hedef ? hedef.dataset.k : null;
+  if (k && k.startsWith("mekanlar:")) { const m = S.mekanlar[+k.split(":")[1]]; const ad = prompt("Mekân adı:", m.ad); if (ad) { m.ad = ad.toLocaleUpperCase("tr"); m.degisti = true; kaydet(); ciz(); } return; }
+  // pavyon kenarina kose ekle
+  let best = null, d = 10 * px() + 200;
+  S.pavyonlar.forEach((v, i) => { for (let j = 0; j < v.poly.length; j++) { const [u, q] = segUzak(p, v.poly[j], v.poly[(j + 1) % v.poly.length]); if (u < d) { d = u; best = {i, j, q}; } } });
+  if (best) { const v = S.pavyonlar[best.i]; v.poly.splice(best.j + 1, 0, [sn(best.q[0]), sn(best.q[1])]); v.degisti = true; sec = {t: "pavyonlar", i: best.i}; kaydet(); ciz(); }
+});
+svg.addEventListener("wheel", e => {
+  e.preventDefault(); const r = svg.getBoundingClientRect(), f = Math.exp(e.deltaY * .0015);
+  const mx = vb.x + (e.clientX - r.left) / r.width * vb.w, my = vb.y + (e.clientY - r.top) / r.height * vb.h;
+  vb = {x: mx - (mx - vb.x) * f, y: my - (my - vb.y) * f, w: vb.w * f, h: vb.h * f}; vbUygula(); ciz();
+}, {passive: false});
+const harfler = "ABCDEFGHIJKLMNOPRSTUVYZ";
+function yeniAd(tur) {
+  if (tur === "kesit") { for (const c of harfler) if (!S.hatlar.some(h => h.ad === c)) return c; return "K" + S.hatlar.length; }
+  for (let k = 1; ; k++) if (!S.hatlar.some(h => h.ad === "G" + k)) return "G" + k;
+}
+
+// ---------------- klavye
+addEventListener("keydown", e => {
+  if (e.target.closest("input,textarea,select")) return;
+  if (e.key === " ") { bosluk = true; wrap.classList.add("pan"); e.preventDefault(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); git(e.shiftKey ? 1 : -1); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); git(1); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const kis = {v: "sec", d: "duvar", a: "kapi", m: "mekan", n: "not", k: "kesit", g: "gorunus"}[e.key.toLowerCase()];
+  if (kis && !(sec && ["r", "f"].includes(e.key.toLowerCase()))) { aracSec(kis); return; }
+  if (!sec) return;
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); sil(); }
+  if (e.key.toLowerCase() === "r") dondurSec(e.shiftKey ? -90 : 90);
+  if (e.key.toLowerCase() === "f") cevir();
+  if (e.key === "Escape") { sec = null; ciz(); }
+});
+addEventListener("keyup", e => { if (e.key === " ") { bosluk = false; wrap.classList.remove("pan"); } });
+function sil() {
+  const {t, i} = sec;
+  if (t === "pavyonlar" || t === "cekirdekler") { if (!confirm(`${t === "pavyonlar" ? "Pavyon" : "WC çekirdeği"} ${S[t][i].kod} ve içindeki her şey silinsin mi?`)) return; for (const [u, o] of uyeler(S[t][i].kod)) S[u].splice(S[u].indexOf(o), 1); }
+  S[t].splice(i, 1); sec = null; kaydet(); ciz();
+}
+function dondurSec(d) {
+  const {t, i} = sec, o = S[t][i];
+  if (t === "pavyonlar" || t === "cekirdekler") { const c = merkezi(o.poly).map(v => Math.round(v / 300) * 300); dondur(t, o, c, d); for (const [u, x] of uyeler(o.kod)) dondur(u, x, c, d); }
+  else if (t === "kapilar" || t === "pencereler") o.a = ((o.a + d) % 360 + 360) % 360;
+  else if (t === "tefris" || t === "bolmeler") dondur(t, o, elemNokta(t, o), d);
+  else return;
+  o.degisti = true; kaydet(); ciz();
+}
+function cevir() {
+  const {t, i} = sec, o = S[t][i];
+  if (t === "kapilar") { if (o.tip === "tek") { if (o.mentese === "+") { o.mentese = "-"; o.yan *= -1; } else o.mentese = "+"; } else o.yan *= -1; o.degisti = true; kaydet(); ciz(); }
+  if (t === "hatlar") { o.yon = o.yon === 1 ? -1 : 1; kaydet(); ciz(); }
+}
+
+// ---------------- ozellik paneli
+const TUR = {pavyonlar: "Pavyon", cekirdekler: "WC çekirdeği", bolmeler: "Bölme", mekanlar: "Mekân", kapilar: "Kapı", pencereler: "Pencere", tefris: "Tefriş", hatlar: "Hat", notlar: "Not"};
+function ozellikCiz() {
+  const el = $("ozellik");
+  if (!sec || !S[sec.t] || !S[sec.t][sec.i]) { $("ozTur").textContent = ""; el.innerHTML = `<p class="bos">Bir öğeye tıkla. Pavyonu sürüklersen içindeki mekânlar, duvarlar ve kapılar da gelir. Değişmesi gereken ama burada yapılamayan şeyler için <b>● Not</b> bırak.</p>`; return; }
+  const {t, i} = sec, o = S[t][i]; $("ozTur").textContent = TUR[t];
+  const row = (ad, html) => `<div class="row"><span>${ad}</span>${html}</div>`;
+  const inp = (alan_, v, tip = "text", ek = "") => `<input data-al="${alan_}" type="${tip}" value="${esc(v)}" ${ek}>`;
+  const sel = (alan_, v, ops) => `<select data-al="${alan_}">${ops.map(([k, a]) => `<option value="${k}" ${String(v) === String(k) ? "selected" : ""}>${a}</option>`).join("")}</select>`;
+  let h = "";
+  const btn = [];
+  if (t === "pavyonlar") { h += row("Kod", inp("kod", o.kod)) + row("Ad", inp("ad", o.ad)) + row("Yükseklik", inp("h", o.h / 10, "number", 'step="10" min="250"') + " cm") + row("Brüt alan", `<b>${(Math.abs(alan(o.poly)) / 1e6).toFixed(1)} m²</b>`) + row("Köşe", `${o.poly.length} · tutamağı sürükle, <kbd>Alt</kbd> yaslamasız`); btn.push(["dondur", "↻ 90°"], ["sil", "Sil"]); }
+  if (t === "cekirdekler") { h += row("Kod", `<b>${o.kod}</b> · 7.20 × 4.70 m, kirli yüz arkada`); btn.push(["dondur", "↻ 90°"], ["sil", "Sil"]); }
+  if (t === "bolmeler") { const L = Math.hypot(o.p[1][0] - o.p[0][0], o.p[1][1] - o.p[0][1]); h += row("Tip", sel("tip", o.tip, [["duvar", "Duvar"], ["cam", "Cam bölme"], ["sanal", "Sanal (yalnız alan ayırır)"]])) + row("Kalınlık", inp("k", o.k / 10, "number", 'step="1" min="5"') + " cm") + row("Boy", inp("L", Math.round(L / 10), "number", 'step="1"') + " cm"); btn.push(["dondur", "↻ 90°"], ["sil", "Sil"]); }
+  if (t === "mekanlar") { h += row("Ad", inp("ad", o.ad)) + row("Kod", inp("kod", o.kod)) + row("Küçük yazı", `<input data-al="kucuk" type="checkbox" ${o.kucuk ? "checked" : ""}>`); if (V0.program && V0.program[o.kod]) h += row("Program", `${V0.program[o.kod].m2} m² · plan ${V0.plan_alan && V0.plan_alan[o.kod + "|" + o.ad] !== undefined ? V0.plan_alan[o.kod + "|" + o.ad] + " m²" : "—"}`); btn.push(["sil", "Sil"]); }
+  if (t === "kapilar") { h += row("Genişlik", inp("w", o.w / 10, "number", 'step="5" min="60"') + " cm") + row("Tip", sel("tip", o.tip, [["tek", "Tek kanat"], ["cift", "Çift kanat"], ["bosluk", "Kapısız boşluk"]])); btn.push(["cevir", "⇄ Yönü çevir (F)"], ["dondur", "↻ 90°"], ["sil", "Sil"]); }
+  if (t === "pencereler") { h += row("Genişlik", inp("w", o.w / 10, "number", 'step="10" min="40"') + " cm"); btn.push(["dondur", "↻ 90°"], ["sil", "Sil"]); }
+  if (t === "tefris") { h += row("Öğe", esc(o.t + (o.tip ? " · " + o.tip : ""))); if (o.t === "dik") h += row("Ölçü", inp("w", o.w / 10, "number") + " × " + inp("h", o.h / 10, "number") + " cm"); btn.push(["dondur", "↻ 90°"], ["sil", "Sil"]); }
+  if (t === "hatlar") { const L = Math.hypot(o.p2[0] - o.p1[0], o.p2[1] - o.p1[1]); h += row("Ad", inp("ad", o.ad)) + row("Tür", sel("tur", o.tur, [["kesit", "Kesit"], ["gorunus", "Görünüş"]])) + row("Boy", `${(L / 1000).toFixed(1)} m · pafta 1/${L <= 50000 ? 200 : 500}`); btn.push(["cevir", "⇄ Bakış yönü"], ["sil", "Sil"]); }
+  if (t === "notlar") { h += `<div class="row"><span>Not ${i + 1}</span></div><textarea data-al="metin" placeholder="Burada ne değişmeli? ör. “bu duvar 1 m doğuya”, “salon daha büyük”, “buraya pencere”">${esc(o.metin || "")}</textarea>`; btn.push(["sil", "Sil"]); }
+  h += `<div class="btns">${btn.map(([k, a]) => `<button data-is="${k}">${a}</button>`).join("")}</div>`;
+  el.innerHTML = h;
+  el.querySelectorAll("[data-al]").forEach(x => x.addEventListener(x.tagName === "TEXTAREA" || x.type === "text" ? "input" : "change", () => {
+    const a = x.dataset.al; let v = x.type === "checkbox" ? x.checked : x.value;
+    if (["h", "w", "k"].includes(a) && t !== "tefris" || (t === "tefris" && ["w", "h"].includes(a))) v = Math.round(+v * 10);
+    if (a === "L") { const L0 = Math.hypot(o.p[1][0] - o.p[0][0], o.p[1][1] - o.p[0][1]) || 1, f = (+v * 10) / L0; o.p[1] = [Math.round(o.p[0][0] + (o.p[1][0] - o.p[0][0]) * f), Math.round(o.p[0][1] + (o.p[1][1] - o.p[0][1]) * f)]; }
+    else if (a === "kod" && t === "pavyonlar") { const eski = o.kod; for (const [u, z] of uyeler(eski)) z.g = v; o.kod = v; }
+    else o[a] = a === "ad" && t !== "hatlar" ? String(v).toLocaleUpperCase("tr") : v;
+    o.degisti = true;
+    if (x.tagName === "TEXTAREA" || x.type === "text") { clearTimeout(x._t); x._t = setTimeout(() => { kaydet(); planYenile(); }, 400); planYenile(); }
+    else { kaydet(); ciz(); }
+  }));
+  el.querySelectorAll("[data-is]").forEach(b => b.onclick = () => ({sil, dondur: () => dondurSec(90), cevir})[b.dataset.is]());
+}
+// yazarken paneli yeniden kurmadan plani ciz
+function planYenile() { const a = document.activeElement; const al = a && a.dataset ? a.dataset.al : null; const ss = a && a.selectionStart; ciz(); if (al) { const y = document.querySelector(`#ozellik [data-al="${al}"]`); if (y) { y.focus(); try { y.setSelectionRange(ss, ss); } catch (e) {} } } }
+
+// ---------------- alanlar
+function alanCiz() {
+  let h = `<table><tr><th>Kod</th><th>Pavyon</th><th>Brüt m²</th><th>v3</th><th>Fark</th></tr>`, top = 0, top0 = 0;
+  const ilkA = {}; for (const v of ilk.pavyonlar) ilkA[v.kod] = Math.abs(alan(v.poly)) / 1e6;
+  for (const v of S.pavyonlar) { const a = Math.abs(alan(v.poly)) / 1e6, a0 = ilkA[v.kod] || 0, f = a - a0; top += a; top0 += a0;
+    h += `<tr><td>${esc(v.kod)}</td><td>${esc(v.ad)}</td><td>${a.toFixed(1)}</td><td>${a0.toFixed(1)}</td><td class="${f > .05 ? "art" : f < -.05 ? "eks" : ""}">${Math.abs(f) < .05 ? "—" : (f > 0 ? "+" : "") + f.toFixed(1)}</td></tr>`; }
+  const f = top - top0;
+  h += `<tr class="top"><td></td><td>Toplam (pavyon dış kenarı)</td><td>${top.toFixed(1)}</td><td>${top0.toFixed(1)}</td><td>${Math.abs(f) < .05 ? "—" : (f > 0 ? "+" : "") + f.toFixed(1)}</td></tr>`;
+  h += `<tr><td></td><td>TAKS (1200 m²)</td><td>${(top / 1200).toFixed(3)}</td><td>${(top0 / 1200).toFixed(3)}</td><td></td></tr></table>`;
+  h += `<p style="font-size:13px;color:var(--mut);margin:8px 0 0">Net mekân alanları Claude'da yeniden hesaplanır; program karşılaştırması paftaya işlenir. Program brüt hedefi 741 m².</p>`;
+  $("alanWrap").innerHTML = h;
+}
+// ---------------- degisiklik ozeti
+function degisimYaz() {
+  const parca = [];
+  for (const t of KOLEK) {
+    if (t === "hatlar" || t === "notlar") continue;
+    const yeni = S[t].filter(o => o.yeni).length, deg = S[t].filter(o => o.degisti && !o.yeni).length, sil_ = Math.max(0, ilk[t].length - (S[t].length - yeni));
+    const ad = TUR[t].toLocaleLowerCase("tr");
+    if (deg) parca.push(`${deg} ${ad} değişti`); if (yeni) parca.push(`${yeni} ${ad} eklendi`); if (sil_) parca.push(`${sil_} ${ad} silindi`);
+  }
+  if (S.notlar.length) parca.push(`${S.notlar.length} not`);
+  if (S.hatlar.length) parca.push(`${S.hatlar.filter(h => h.tur === "kesit").length} kesit, ${S.hatlar.filter(h => h.tur !== "kesit").length} görünüş hattı`);
+  $("degisim").textContent = parca.length ? "Değişiklikler: " + parca.join(" · ") : "Henüz değişiklik yok (v3 ile aynı).";
+  $("geri").disabled = gi <= 0; $("ileri").disabled = gi >= gecmis.length - 1;
+}
+
+// ---------------- hatlar listesi
+function hatGeo(h) {
+  const d = [h.p2[0] - h.p1[0], h.p2[1] - h.p1[1]], L = Math.hypot(...d) || 1, r = [d[0] / L, d[1] / L];
+  const n = [-r[1] * h.yon, r[0] * h.yon], m = [(h.p1[0] + h.p2[0]) / 2, (h.p1[1] + h.p2[1]) / 2];
+  return {r, n, L, m};
+}
+const YON = ["DOĞU","KUZEYDOĞU","KUZEY","KUZEYBATI","BATI","GÜNEYBATI","GÜNEY","GÜNEYDOĞU"];
+const pusula = (x, y) => YON[((Math.round(Math.atan2(y, x) / (Math.PI / 4)) % 8) + 8) % 8];
+const hatBaslik = h => h.tur === "kesit" ? `${h.ad}-${h.ad} KESİTİ` : `${pusula(-hatGeo(h).n[0], -hatGeo(h).n[1])} GÖRÜNÜŞÜ (${h.ad})`;
+function hatListe() {
+  const el = $("hatlar");
+  if (!S.hatlar.length) { el.innerHTML = `<span style="font-size:13px;color:var(--mut)">Henüz hat yok. <b>✎ Kesit</b> ya da <b>✎ Görünüş</b> seçip plan üzerinde sürükle.</span>`; return; }
+  el.innerHTML = S.hatlar.map((h, i) => `<span class="hat ${h.tur === "kesit" ? "" : "gor"} ${aktifHat() === i ? "sec" : ""}" data-h="${i}"><b style="color:${h.tur === "kesit" ? "var(--red)" : "var(--blue)"}">${esc(h.ad)}</b>${esc(h.tur === "kesit" ? "kesit" : "görünüş")}<button data-hs="${i}" aria-label="${esc(h.ad)} hattını sil">✕</button></span>`).join("");
+  el.querySelectorAll("[data-h]").forEach(x => x.onclick = ev => { if (ev.target.dataset.hs) { S.hatlar.splice(+ev.target.dataset.hs, 1); sec = null; kaydet(); ciz(); return; } sec = {t: "hatlar", i: +x.dataset.h}; ciz(); });
+}
+let sonHat = -1;
+function aktifHat() { if (sec && sec.t === "hatlar" && S.hatlar[sec.i]) sonHat = sec.i; if (!S.hatlar[sonHat]) sonHat = S.hatlar.length - 1; return sonHat; }
+
+// ---------------- kesit onizlemesi
+function poliKes(P, a, r, L) { // hat a + r*u (0..L) ile poligon kesisim araliklari
+  const us = [];
+  for (let i = 0; i < P.length; i++) {
+    const p = P[i], q = P[(i + 1) % P.length], e = [q[0] - p[0], q[1] - p[1]];
+    const den = r[0] * e[1] - r[1] * e[0]; if (Math.abs(den) < 1e-9) continue;
+    const w = [p[0] - a[0], p[1] - a[1]], u = (w[0] * e[1] - w[1] * e[0]) / den, s = (w[0] * r[1] - w[1] * r[0]) / den;
+    if (s >= 0 && s < 1) us.push(u);
+  }
+  us.sort((x, y) => x - y); const out = [];
+  for (let k = 0; k + 1 < us.length; k += 2) { const u0 = Math.max(0, us[k]), u1 = Math.min(L, us[k + 1]); if (u1 > u0) out.push([u0, u1, us[k] >= 0, us[k + 1] <= L]); }
+  return out;
+}
+function kesitPlanla() { cancelAnimationFrame(kesitPlanla.r); kesitPlanla.r = requestAnimationFrame(kesitCiz); }
+function kesitCiz() {
+  const s = $("kesit"), i = aktifHat(), h = S.hatlar[i];
+  if (!h) { $("kBaslik").textContent = "Kesit"; s.innerHTML = `<text x="50%" y="50%" text-anchor="middle" fill="#888" font-size="14">Kesit hattı çizince burada görünür.</text>`; ucKesit(); return; }
+  $("kBaslik").textContent = hatBaslik(h);
+  const {r, n, L} = hatGeo(h), a = h.p1;
+  // bakis yonunde: u ekseni ekranda soldan saga gorunmeli (bakan kisi -> sag eli)
+  const sag = [n[1], -n[0]]; const ters = sag[0] * r[0] + sag[1] * r[1] < 0;
+  const U = u => ters ? L - u : u;
+  const W = s.clientWidth || 400, H = s.clientHeight || 240;
+  const zmax = Math.max(...S.pavyonlar.map(v => v.h)) + 800, pad = 30, padR = 52;
+  const k = Math.min((W - pad - padR) / L, (H - 2 * pad) / (zmax + 600));
+  const X = u => pad + U(u) * k + ((W - pad - padR) - L * k) / 2, Z = z => H - pad - 200 * k - z * k;
+  let o = `<defs><pattern id="ktar" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#999" stroke-width=".8"/></pattern></defs>`;
+  const cizUzak = [], cizKes = [];
+  const yer = S.pavyonlar.map(v => ({v, iv: h.tur === "kesit" ? poliKes(v.poly, a, r, L) : []}));
+  // arkadaki (bakis yonunde) pavyonlarin silueti
+  for (const v of S.pavyonlar) {
+    const us = v.poly.map(p => (p[0] - a[0]) * r[0] + (p[1] - a[1]) * r[1]), ds = v.poly.map(p => (p[0] - a[0]) * n[0] + (p[1] - a[1]) * n[1]);
+    if (Math.max(...ds) <= 0) continue;
+    const u0 = Math.max(0, Math.min(...us)), u1 = Math.min(L, Math.max(...us)); if (u1 <= u0) continue;
+    const derin = Math.max(0, Math.min(...ds));
+    cizUzak.push({u0, u1, h: v.h, derin, ad: v.kod});
+  }
+  cizUzak.sort((x, y) => y.derin - x.derin);
+  for (const c of cizUzak) { const x0 = X(c.u0), x1 = X(c.u1); o += `<rect x="${Math.min(x0, x1)}" y="${Z(c.h)}" width="${Math.abs(x1 - x0)}" height="${Z(0) - Z(c.h)}" fill="#fff" stroke="${h.tur === "kesit" ? "#b5b5b5" : "#111"}" stroke-width="${h.tur === "kesit" ? .6 : (c.derin < 2000 ? 1.1 : .7)}"/>`; }
+  // kesilen pavyonlar
+  if (h.tur === "kesit") for (const {v, iv} of yer) for (const [u0, u1, g0, g1] of iv) {
+    const T = V0.dis, xa = X(u0), xb = X(u1), xl = Math.min(xa, xb), xr = Math.max(xa, xb);
+    o += `<rect x="${xl}" y="${Z(v.h)}" width="${xr - xl}" height="${Z(0) - Z(v.h)}" fill="#fff"/>`;
+    o += `<rect x="${xl}" y="${Z(v.h)}" width="${xr - xl}" height="${350 * k}" fill="#111"/>`; // cati
+    o += `<rect x="${xl}" y="${Z(0)}" width="${xr - xl}" height="${150 * k}" fill="#111"/>`; // doseme
+    if (g0) o += `<rect x="${X(u0) - (ters ? T * k : 0)}" y="${Z(v.h)}" width="${T * k}" height="${Z(0) - Z(v.h)}" fill="#111"/>`;
+    if (g1) o += `<rect x="${X(u1) - (ters ? 0 : T * k)}" y="${Z(v.h)}" width="${T * k}" height="${Z(0) - Z(v.h)}" fill="#111"/>`;
+    // ic bolmeler
+    for (const b of S.bolmeler) {
+      if (b.tip === "sanal") continue;
+      const iv2 = (() => { const p = b.p[0], q = b.p[1], e = [q[0] - p[0], q[1] - p[1]]; const den = r[0] * e[1] - r[1] * e[0]; if (Math.abs(den) < 1e-9) return null; const w = [p[0] - a[0], p[1] - a[1]]; const u = (w[0] * e[1] - w[1] * e[0]) / den, t = (w[0] * r[1] - w[1] * r[0]) / den; return t >= 0 && t <= 1 ? u : null; })();
+      if (iv2 === null || iv2 < u0 || iv2 > u1) continue;
+      o += `<rect x="${X(iv2) - b.k * k / 2}" y="${Z(v.h - 350)}" width="${Math.max(b.k * k, 1)}" height="${Z(0) - Z(v.h - 350)}" fill="${b.tip === "cam" ? "#9a9a9a" : "#111"}"/>`;
+    }
+    o += `<text x="${(xl + xr) / 2}" y="${Z(v.h) - 6}" text-anchor="middle" font-size="11" fill="#777">${esc(v.kod)} · ${esc(v.ad)}</text>`;
+  }
+  // zemin, insan
+  o += `<line x1="${pad / 2}" x2="${W - pad / 2}" y1="${Z(-150)}" y2="${Z(-150)}" stroke="#111" stroke-width="1.6"/>`;
+  o += `<rect x="${pad / 2}" y="${Z(-150)}" width="${W - pad}" height="${6}" fill="url(#ktar)"/>`;
+  const insan = (u) => { const x = X(u), b = Z(-150), s_ = k; return `<g fill="#9a9a9a"><circle cx="${x}" cy="${b - 1620 * s_}" r="${110 * s_}"/><rect x="${x - 190 * s_}" y="${b - 1490 * s_}" width="${380 * s_}" height="${650 * s_}" rx="${80 * s_}"/><rect x="${x - 160 * s_}" y="${b - 860 * s_}" width="${130 * s_}" height="${860 * s_}"/><rect x="${x + 30 * s_}" y="${b - 860 * s_}" width="${130 * s_}" height="${860 * s_}"/></g>`; };
+  for (const f of [.18, .52, .83]) o += insan(L * f);
+  // kotlar
+  const kotY = (z, t) => `<g font-size="10" fill="#111"><path d="M${W - padR + 8},${Z(z)} l-5,-6 h10z" fill="none" stroke="#111"/><text x="${W - padR + 15}" y="${Z(z) + 3}">${t}</text></g>`;
+  o += kotY(0, "±0.00") + kotY(zmax - 800, "+" + ((zmax - 800) / 1000).toFixed(2));
+  o += `<text x="${pad / 2}" y="16" font-size="11" fill="#777">${(L / 1000).toFixed(1)} m · bakış ${pusula(n[0], n[1]).toLocaleLowerCase("tr")}e doğru · pafta 1/${L <= 50000 ? 200 : 500}</text>`;
+  s.innerHTML = o;
+  ucKesit();
+}
+new ResizeObserver(kesitPlanla).observe($("kesitWrap"));
+
+// ---------------- 3B
+let U3 = null;
+function scriptYukle(src) { return new Promise((ok, red) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = red; document.head.append(s); }); }
+async function ucKur() {
+  try {
+    await scriptYukle("https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js");
+    await scriptYukle("https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js");
+  } catch (e) { $("ucDurum").textContent = "3B kütüphanesi yüklenemedi. Plan ve kesit yine çalışır."; return; }
+  const T = window.THREE, el = $("ucWrap");
+  const ren = new T.WebGLRenderer({antialias: true}); ren.setPixelRatio(Math.min(devicePixelRatio, 2)); ren.localClippingEnabled = true; ren.setClearColor(0xffffff);
+  el.append(ren.domElement); $("ucDurum").remove();
+  const sah = new T.Scene(), kam = new T.PerspectiveCamera(35, 1, .1, 1000);
+  sah.add(new T.HemisphereLight(0xffffff, 0xbdbdbd, .9)); const gn = new T.DirectionalLight(0xffffff, .5); gn.position.set(-30, 60, 40); sah.add(gn);
+  const ctr = new T.OrbitControls(kam, ren.domElement); ctr.enableDamping = true; ctr.target.set(0, 0, 0); kam.position.set(-38, 42, 52);
+  const duz = new T.Plane(new T.Vector3(1, 0, 0), 0), grup = new T.Group(), hatG = new T.Group(); sah.add(grup, hatG);
+  U3 = {T, ren, sah, kam, ctr, duz, grup, hatG, mats: []};
+  (function dongu() { requestAnimationFrame(dongu); ctr.update(); ren.render(sah, kam); })();
+  const boy = () => { const w = el.clientWidth, h = el.clientHeight; ren.setSize(w, h, false); kam.aspect = w / Math.max(h, 1); kam.updateProjectionMatrix(); };
+  new ResizeObserver(boy).observe(el); boy(); ucYap();
+}
+function ucPlanla() { clearTimeout(ucPlanla.t); ucPlanla.t = setTimeout(ucYap, 250); }
+function ucYap() {
+  if (!U3) return; const {T, grup} = U3;
+  grup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); grup.clear(); U3.mats = [];
+  const mat = c => { const m = new T.MeshLambertMaterial({color: c, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1}); U3.mats.push(m); return m; };
+  const lm = new T.LineBasicMaterial({color: 0x222222}); U3.mats.push(lm);
+  const mDuvar = mat(0xf4f4f2), mBol = mat(0xe6e6e4), mZem = mat(0xdddddd), mCati = mat(0xcfcfcf), mPark = mat(0xe4e9dc);
+  const shape = P => { const s = new T.Shape(); P.forEach((p, i) => i ? s.lineTo(p[0] / 1000, p[1] / 1000) : s.moveTo(p[0] / 1000, p[1] / 1000)); return s; };
+  const ekle = (geo, m) => { const me = new T.Mesh(geo, m); grup.add(me); grup.add(new T.LineSegments(new T.EdgesGeometry(geo, 25), lm)); };
+  const levha = (P, z0, t, m) => { const g = new T.ExtrudeGeometry(shape(P), {depth: t / 1000, bevelEnabled: false}); g.rotateX(-Math.PI / 2); g.translate(0, z0 / 1000, 0); ekle(g, m); };
+  const kutu = (a, b, z0, z1, k, m, ic) => { // a-b ekseni, k kalinlik; ic: + ise sola kaydir
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 10) return;
+    const g = new T.BoxGeometry(L / 1000, (z1 - z0) / 1000, k / 1000); const me = new T.Mesh(g, m);
+    const ang = Math.atan2(b[1] - a[1], b[0] - a[0]); const nx = -Math.sin(ang), ny = Math.cos(ang), o = ic ? k / 2 : 0;
+    me.position.set(((a[0] + b[0]) / 2 + nx * o) / 1000, (z0 + z1) / 2000, -((a[1] + b[1]) / 2 + ny * o) / 1000); me.rotation.y = ang;
+    grup.add(me); const e = new T.LineSegments(new T.EdgesGeometry(g), lm); e.position.copy(me.position); e.rotation.copy(me.rotation); grup.add(e);
+  };
+  levha(V0.parsel, -200, 50, mZem); levha(S.acik.park, -150, 60, mPark);
+  for (const v of S.pavyonlar) {
+    const P = alan(v.poly) > 0 ? v.poly : [...v.poly].reverse();
+    levha(P, 0, 150, mZem);
+    for (let i = 0; i < P.length; i++) kutu(P[i], P[(i + 1) % P.length], 0, v.h, V0.dis, mDuvar, true);
+    if ($("cati").checked) levha(P, v.h - 350, 350, mCati);
+  }
+  for (const b of S.bolmeler) { if (b.tip === "sanal") continue; const v = S.pavyonlar.find(x => x.kod === b.g) || S.pavyonlar.find(x => icinde(merkezi(b.p), x.poly)); const hh = v ? v.h - 350 : 3200; kutu(b.p[0], b.p[1], 150, b.tip === "cam" ? hh : hh, b.k, b.tip === "cam" ? mat(0xcfe0e8) : mBol, false); }
+  ucKesit();
+}
+function ucKesit() {
+  if (!U3) return; const {T, duz, hatG, kam, ctr} = U3; hatG.clear();
+  const h = S.hatlar[aktifHat()], aktif = h && h.tur === "kesit" && $("kirp").checked;
+  for (const m of U3.mats) m.clippingPlanes = aktif ? [duz] : [];
+  if (!h) return;
+  const {r, n} = hatGeo(h);
+  const nn = new T.Vector3(n[0], 0, -n[1]).normalize(); const p0 = new T.Vector3(h.p1[0] / 1000, 0, -h.p1[1] / 1000);
+  duz.normal.copy(nn); duz.constant = -nn.dot(p0) + .01;
+  const renk = h.tur === "kesit" ? 0xe4002b : 0x1a5fd0;
+  const pts = [[h.p1, 0], [h.p2, 0], [h.p2, 7000], [h.p1, 7000], [h.p1, 0]].map(([p, z]) => new T.Vector3(p[0] / 1000, z / 1000, -p[1] / 1000));
+  hatG.add(new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({color: renk})));
+}
+$("kirp").onchange = ucKesit; $("cati").onchange = ucYap;
+
+// ---------------- gonder
+function disaAktar() {
+  const temiz = o => { const c = kopya(o); return c; };
+  return {proje: V0.proje, taban_surum: V0.surum, zaman: new Date().toISOString(), birim: "mm, yerel parsel koordinati",
+    ozet: $("degisim").textContent,
+    pavyonlar: temiz(S.pavyonlar), cekirdekler: temiz(S.cekirdekler), bolmeler: temiz(S.bolmeler), mekanlar: temiz(S.mekanlar),
+    kapilar: temiz(S.kapilar), pencereler: temiz(S.pencereler), tefris: temiz(S.tefris),
+    hatlar: S.hatlar.map(h => ({ad: h.ad, tur: h.tur, p1: h.p1, p2: h.p2, yon: h.yon})), notlar: temiz(S.notlar)};
+}
+let db = null;
+$("gonder").onclick = async () => {
+  const veri = disaAktar();
+  if (!db) { $("durum").textContent = "Veritabanı yok; JSON kopyalanıyor…"; $("kopyala").click(); return; }
+  $("durum").textContent = "Gönderiliyor…";
+  try {
+    await db.doc("duzenleme/guncel").set(veri);
+    await db.doc("hatlar/guncel").set({proje: V0.proje, zaman: veri.zaman, hatlar: veri.hatlar});
+    $("durum").textContent = "Gönderildi. Sohbete “gönderdim” yazman yeterli.";
+  } catch (e) { $("durum").textContent = "Gönderilemedi (" + (e && e.message || e) + "). JSON kopyala ile sohbete yapıştırabilirsin."; }
+};
+$("kopyala").onclick = async () => {
+  const t = JSON.stringify(disaAktar());
+  try { await navigator.clipboard.writeText(t); $("durum").textContent = "Kopyalandı; sohbete yapıştır."; }
+  catch (e) { $("dlgTxt").value = t; $("dlg").showModal(); }
+};
+$("dlgKapat").onclick = () => $("dlg").close();
+$("sifirla").onclick = () => { if (!confirm("Bütün değişiklikler atılıp v3'e dönülsün mü?")) return; S = kopya(ilk); sec = null; kaydet(); ciz(); };
+$("geri").onclick = () => git(-1); $("ileri").onclick = () => git(1);
+$("sigdir").onclick = sigdir;
+["yasla", "tefrisSec", "cevreGoster"].forEach(id => $(id).onchange = ciz);
+new ResizeObserver(() => { vbUygula(); ciz(); }).observe(wrap);
+
+// ---------------- baslat
+aracSec("sec"); sigdir(); degisimYaz(); ucKur();
+if (window.claude && window.claude.use) {
+  claude.use("db").then(async d => {
+    db = d; if (!d) return;
+    if (localStorage.getItem(ANAHTAR)) return;
+    try { const s = await d.doc("duzenleme/guncel").get(); const v = s && (s.data ? (typeof s.data === "function" ? s.data() : s.data) : s);
+      if (v && v.pavyonlar && v.taban_surum === V0.surum) { for (const k of KOLEK) if (v[k]) S[k] = v[k]; gecmis = [JSON.stringify(S)]; gi = 0; ciz(); degisimYaz(); ucPlanla(); } } catch (e) {}
+  }).catch(() => {});
+}
+}
+</script>
+</body>
+</html>

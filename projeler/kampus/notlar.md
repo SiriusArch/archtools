@@ -50,3 +50,9 @@ ortak koridorlu, hiyerarşik, temiz-kirli ayrımlı.
 - Ödünler/varsayımlar: park 64 m² (hedef 80); F odaları 16.3 m², 2 ranza (4 yatak); kafe mutfağının servis kapısı depodan avluya;
   yetişkin atölyesine kuzey şed ışığı; teknik oda F'de; taşıyıcı duvar, kolon yalnız galeride.
 - Sıradaki: kesit hatları etkileşimli plandan seçilecek.
+
+## Etkileşimli plan (düzenleme)
+- `etkilesimli.py v3` + `etkilesimli_sablon.html` → `cikti/v3/etkilesimli_plan.html`.
+- Artifact slug: efa36b72-a743-4ffd-bd4e-9e00cf29e6a1 (https://claude.ai/artifact/WbK2eYuNUdo4jYJYkzj8Ba).
+- Kullanıcı pavyon köşesi, bölme, kapı, pencere, mekân adı, WC çekirdeği taşır; not iğnesi; kesit/görünüş hattı.
+- "Claude'a gönder": `duzenleme/guncel` (tüm plan, mm) ve `hatlar/guncel`. Öğelerde `degisti`/`yeni` bayrakları.
