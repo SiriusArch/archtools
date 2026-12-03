@@ -9,3 +9,4 @@ node_modules/
 *.log
 .DS_Store
 __pycache__/
+projeler/*/cikti/*/model_3b_sahne.json
