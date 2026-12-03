@@ -237,6 +237,31 @@ def baslik(kg, x, y, s, olcek_yazi):
     kg.text(x + w + 3, y, olcek_yazi, fontsize=2.5 / 0.72 * PT, va="bottom")
 
 
+# ---------------------------------------------------------------- hatlar
+YONLER = ["DOĞU", "KUZEYDOĞU", "KUZEY", "KUZEYBATI", "BATI", "GÜNEYBATI", "GÜNEY", "GÜNEYDOĞU"]
+
+
+def pusula(vx, vy):
+    return YONLER[round(math.degrees(math.atan2(vy, vx)) / 45) % 8]
+
+
+def hat_geo(h):
+    """p1, p2, n (bakis birim vektoru), r (bakana gore sag), uzunluk."""
+    p1, p2 = h["p1"], h["p2"]
+    nx, ny = h["yon"]
+    L = math.hypot(nx, ny)
+    n = (nx / L, ny / L)
+    r = (n[1], -n[0])
+    return p1, p2, n, r
+
+
+def hat_basligi(h):
+    if h["tur"] == "kesit":
+        return f"{h['ad']}-{h['ad']} KESİTİ"
+    p1, p2, n, r = hat_geo(h)
+    return f"{pusula(-n[0], -n[1])} GÖRÜNÜŞÜ"
+
+
 # ---------------------------------------------------------------- geometri
 def yatay_mi(f):
     zs = [p[2] for p in f["o"]]
@@ -306,19 +331,17 @@ def vaziyet():
     kuzey = sorted(pts[2:], key=lambda p: p[0])
     olcu(g, guney[0], guney[1], -5000)
     olcu(g, kuzey[0], guney[0], -5000)
-    # kesit hatlari
-    for ad, k in M["kesitler"].items():
-        a, b = k["aralik"]
-        if k["eksen"] == "y":
-            p, q = (a, k["deger"]), (b, k["deger"])
-            yon = (0, k["bakis"])
-        else:
-            p, q = (k["deger"], a), (k["deger"], b)
-            yon = (k["bakis"], 0)
+    # kesit hatlari (gorunus hatlari vaziyette gosterilmez)
+    for h in M["hatlar"]:
+        if h["tur"] != "kesit":
+            continue
+        ad = h["ad"]
+        p, q, yon, _ = hat_geo(h)
+        L = math.hypot(q[0] - p[0], q[1] - p[1])
+        e = ((q[0] - p[0]) / L, (q[1] - p[1]) / L)
         g.cizgi([p, q], lw=0.18, ls="-.", z=12, katman="KESIT_HATTI")
-        for u in (p, q):
-            ic = ((q[0] - p[0]) / 60000 * 6 * s if u is p else -(q[0] - p[0]) / 60000 * 6 * s,
-                  (q[1] - p[1]) / 60000 * 6 * s if u is p else -(q[1] - p[1]) / 60000 * 6 * s)
+        for u, sg in ((p, 1), (q, -1)):
+            ic = (e[0] * sg * 6 * s, e[1] * sg * 6 * s)
             g.cizgi([u, (u[0] + ic[0], u[1] + ic[1])], lw=0.7, z=12, katman="KESIT_HATTI")
             uc = (u[0] + yon[0] * 5 * s, u[1] + yon[1] * 5 * s)
             g.cizgi([u, uc], lw=0.25, z=12, katman="KESIT_HATTI")
@@ -326,8 +349,8 @@ def vaziyet():
             g.cizgi([uc, (uc[0] - yon[0] * 2.4 * s + dik[0], uc[1] - yon[1] * 2.4 * s + dik[1]),
                      (uc[0] - yon[0] * 2.4 * s - dik[0], uc[1] - yon[1] * 2.4 * s - dik[1])],
                     lw=0.13, kapali=True, dolgu=SIYAH, z=12, katman="KESIT_HATTI")
-            dis = (-(ic[0]) / 6 * 3.2, -(ic[1]) / 6 * 3.2)
-            g.yazi(u[0] + dis[0], u[1] + dis[1], ad, h=3.5, kalin=True, z=13, katman="KESIT_HATTI")
+            g.yazi(u[0] - e[0] * sg * 3.2 * s, u[1] - e[1] * sg * 3.2 * s, ad, h=3.5, kalin=True, z=13,
+                   katman="KESIT_HATTI")
 
     fig, kg = pafta("VAZİYET PLANI", f"1/{s}", "V-01")
     ax = gorunum_ekseni(fig, 15, 50, (x1 - x0) / s, (y1 - y0) / s, x0, y0, s)
@@ -370,18 +393,20 @@ def kirp_yarim(pts, i, c, sgn):
     return out
 
 
-def kesit_gorunus(ad, k, kesit=True):
-    s = M["kesit_olcek"]
-    i = EKSEN[k["eksen"]]
-    j = 1 - i  # yatay eksen
-    c = k["deger"] + 0.5
-    sgn = k["bakis"]
-    # bakana gore sag yon: +y bakista +x; +x bakista -y; -x bakista +y; -y bakista -x
-    hsgn = {(1, 1): 1, (0, 1): -1, (0, -1): 1, (1, -1): -1}[(i, sgn)]
-    a, b = k["aralik"]
-    H = lambda p: hsgn * p[j]
+def kesit_gorunus(h, s):
+    """Herhangi acidaki hat: model yerel cerceveye (yatay=sag yon, derinlik=bakis yonu, z) donusturulur."""
+    kesit = h["tur"] == "kesit"
+    ad = h["ad"]
+    p1, p2, n, r = hat_geo(h)
+    T = lambda p: ((p[0] - p1[0]) * r[0] + (p[1] - p1[1]) * r[1],
+                   (p[0] - p1[0]) * n[0] + (p[1] - p1[1]) * n[1], p[2])
+    i, j, c, sgn = 1, 0, 0.5, 1
+    a, b = sorted((0.0, (p2[0] - p1[0]) * r[0] + (p2[1] - p1[1]) * r[1]))
+    h["_ab"] = (a, b)
+    H = lambda p: p[0]
     g = Gorunum(s)
-    yuzler = [f for f in VERI["yuzler"] if f["m"] in TASARIM | CEVRE]
+    yuzler = [dict(f, o=[T(p) for p in f["o"]], i=[[T(p) for p in d] for d in f["i"]])
+              for f in VERI["yuzler"] if f["m"] in TASARIM | CEVRE]
     # kesilen
     kesit_seg = {"t": [], "c": []}
     if kesit:
@@ -463,21 +488,18 @@ def kesit_gorunus(ad, k, kesit=True):
         kesit_kotu(g, kx, z, z, cizgi_bas=tsol, yazi_kay=kay)
         onceki = z
     # yonler
-    sol_yon, sag_yon = {(1, 1): ("B", "D"), (0, 1): ("K", "G"), (0, -1): ("G", "K"), (1, -1): ("D", "B")}[(i, sgn)]
-    g.yazi(a + 1000, -3500, {"B": "BATI", "D": "DOĞU", "K": "KUZEY", "G": "GÜNEY"}[sol_yon], h=2.0, ha="left",
-           renk=GRI)
-    g.yazi(b - 1000, -3500, {"B": "BATI", "D": "DOĞU", "K": "KUZEY", "G": "GÜNEY"}[sag_yon], h=2.0, ha="right",
-           renk=GRI)
+    g.yazi(a + 1000, -3500, pusula(-r[0], -r[1]), h=2.0, ha="left", renk=GRI)
+    g.yazi(b - 1000, -3500, pusula(r[0], r[1]), h=2.0, ha="right", renk=GRI)
     dosya = f"{'kesit' if kesit else 'gorunus'}_{ad}_1-{s}.dxf".lower()
     g.dxf(os.path.join(CIKTI, dosya))
     return g
 
 
-def kesit_paftasi(baslik_adlar, gorunumler, cizim_adi, no):
-    s = M["kesit_olcek"]
+def kesit_paftasi(hatlar, gorunumler, cizim_adi, no, s):
     fig, kg = pafta(cizim_adi, f"1/{s}", no)
-    for n, ((ad, k), g) in enumerate(zip(baslik_adlar, gorunumler)):
-        a, b = k["aralik"]
+    for n, (k, g) in enumerate(zip(hatlar, gorunumler)):
+        ad = hat_basligi(k)
+        a, b = k["_ab"]
         py = 168 - n * 118
         ax = gorunum_ekseni(fig, 18, py + 8, (b - a + 12000) / s, 22000 / s, a - 12000, -5000, s)
         g.mpl(ax)
@@ -499,32 +521,35 @@ def anahtar_plan(kg, x, y, w, vurgu):
             P = [p[:2] for p in f["o"]]
             ax.add_patch(plt.Polygon(P, closed=True, facecolor="#d9d9d9" if f["m"] in CEVRE else "white",
                                      edgecolor=SIYAH if f["m"] in TASARIM else GRI, lw=0.13 * PT))
-    for ad, k in vurgu:
-        if k["eksen"] == "y":
-            ax.plot(k["aralik"], [k["deger"]] * 2, color=SIYAH, lw=0.35 * PT, ls="-.")
-            ax.annotate("", xy=(k["aralik"][1], k["deger"] + 6000 * k["bakis"]), xytext=(k["aralik"][1], k["deger"]),
-                        arrowprops=dict(arrowstyle="-|>", lw=0.3, color=SIYAH))
-        else:
-            ax.plot([k["deger"]] * 2, k["aralik"], color=SIYAH, lw=0.35 * PT, ls="-.")
-            ax.annotate("", xy=(k["deger"] + 6000 * k["bakis"], k["aralik"][1]), xytext=(k["deger"], k["aralik"][1]),
-                        arrowprops=dict(arrowstyle="-|>", lw=0.3, color=SIYAH))
+    for k in vurgu:
+        p, q, yon, _ = hat_geo(k)
+        ax.plot([p[0], q[0]], [p[1], q[1]], color=SIYAH, lw=0.35 * PT, ls="-.")
+        m = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        ax.annotate("", xy=(m[0] + yon[0] * 6000, m[1] + yon[1] * 6000), xytext=m,
+                    arrowprops=dict(arrowstyle="-|>", lw=0.3, color=SIYAH))
+        ax.text(p[0], p[1], " " + k["ad"], fontsize=2.0 / 0.72 * PT)
+    xs = [c for k in vurgu for c in (k["p1"][0], k["p2"][0])] + [-35000, 35000]
+    ys = [c for k in vurgu for c in (k["p1"][1], k["p2"][1])] + [-35000, 35000]
+    yar = max(max(xs) - min(xs), max(ys) - min(ys)) / 2 + 3000
+    cx, cy = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+    ax.set_xlim(cx - yar, cx + yar)
+    ax.set_ylim(cy - yar, cy + yar)
     kg.text(x + w / 2, y - 3, "ANAHTAR PLAN", fontsize=2.0 / 0.72 * PT, ha="center", color=GRI)
 
 
 def main():
-    sayfalar = []
-    sayfalar.append(("pafta_V-01_vaziyet", vaziyet()))
-    ks = list(M["kesitler"].items())
-    gk = [kesit_gorunus(ad, k, kesit=True) for ad, k in ks]
-    fig = kesit_paftasi([(f"{ad}-{ad} KESİTİ", k) for ad, k in ks], gk, "KESİTLER A-A, B-B", "K-01")
-    anahtar_plan(fig.axes[0], 338, 200, 58, ks)
-    sayfalar.append(("pafta_K-01_kesitler", fig))
-    gs = list(M["gorunusler"].items())
-    gg = [kesit_gorunus(ad, k, kesit=False) for ad, k in gs]
-    adlar = {"GUNEY": "GÜNEY GÖRÜNÜŞÜ", "DOGU": "DOĞU GÖRÜNÜŞÜ", "KUZEY": "KUZEY GÖRÜNÜŞÜ", "BATI": "BATI GÖRÜNÜŞÜ"}
-    fig = kesit_paftasi([(adlar[ad], k) for ad, k in gs], gg, "GÖRÜNÜŞLER", "G-01")
-    anahtar_plan(fig.axes[0], 338, 200, 58, gs)
-    sayfalar.append(("pafta_G-01_gorunusler", fig))
+    sayfalar = [("pafta_V-01_vaziyet", vaziyet())]
+    for tur, kod, ad in (("kesit", "K", "KESİTLER"), ("gorunus", "G", "GÖRÜNÜŞLER")):
+        hs = [h for h in M["hatlar"] if h["tur"] == tur]
+        for no, i in enumerate(range(0, len(hs), 2), 1):
+            cift = hs[i:i + 2]
+            L = max(math.hypot(h["p2"][0] - h["p1"][0], h["p2"][1] - h["p1"][1]) for h in cift)
+            s = 200 if L <= 50000 else 500 if L <= 125000 else 1000
+            gs = [kesit_gorunus(h, s) for h in cift]
+            fig = kesit_paftasi(cift, gs, ad if tur == "gorunus" else "KESİTLER " + ", ".join(
+                f"{h['ad']}-{h['ad']}" for h in cift), f"{kod}-{no:02d}", s)
+            anahtar_plan(fig.axes[0], 338, 200, 58, cift)
+            sayfalar.append((f"pafta_{kod}-{no:02d}_{tur}", fig))
     with PdfPages(os.path.join(CIKTI, "paftalar.pdf")) as pdf:
         for ad, fig in sayfalar:
             pdf.savefig(fig)

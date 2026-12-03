@@ -55,14 +55,21 @@ projeler/<proje-adi>/
 ```
 
 ## İş akışı
+**Plan önce gelir; kesit ve görünüş yerini kullanıcı plan üzerinde çizerek seçer.**
 1. **İsteği anla.** Eksik bilgi varsa en fazla 2–3 kısa soru sor ya da varsayımla ilerle ve varsayımı belirt.
 2. **Modeli kur ya da güncelle** (`modelci`).
-3. **Çizimleri üret** (`plan-cizici`, `kesit-gorunus`, `gorsellestirici`). Agent'lar birbirinden bağımsızsa paralel çalışır.
-4. **Denetle** (`denetci`): PNG'ye çevir, kontrol listesinden geçir, hataları düzelt.
-5. **Gönder.** `SendUserFile` ile PDF'i (ve istenirse DXF/3dm) gönder, kısa bir özet ve varsayımları yaz.
-6. **Geri bildirimle döngü.** Düzeltmeyi yeni sürüm olarak üret ve neyin değiştiğini tek satırla söyle.
-7. Aynı iş birden çok araçla yapılabiliyorsa ve kullanıcı isterse ya da fark önemliyse `karsilastirici` agent'ını çalıştır.
-8. İş bitince commit et ve dalı it.
+3. **Önce planı üret** (`plan-cizici`), denetle ve gönder.
+4. **Etkileşimli planı yayımla.** `python3 tools/etkilesimli_plan/olustur.py <proje> <surum>` tek bir HTML üretir. Bunu `publish_files` ile artifact olarak yayımla (ilk yayında `declare_capabilities`: `{db:{}, user:{}, downloads:{}}`) ve bağlantıyı ver. Projenin artifact slug'ını `notlar.md`'ye yaz; sonraki sürümlerde aynı artifact'ı güncelle.
+   - Kullanıcı plan üzerinde sürükleyerek kesit (kırmızı) ya da görünüş (mavi) hattı çizer. Uçları taşır, okla bakış yönünü çevirir.
+   - Kesit önizlemesi ve hattan kesilmiş 3B model sayfada anında görünür.
+   - "Claude'a gönder" hatları artifact veritabanına yazar (`hatlar/guncel`).
+5. **Hatları al.** `db_get(slug, "hatlar/guncel")` ile oku; kullanıcı JSON yapıştırdıysa onu kullan. Hatları `model.json` içindeki `hatlar` listesine koy: `{ad, tur: kesit|gorunus, p1, p2, yon}`, mm cinsinden.
+6. **Kesit ve görünüşleri üret** (`kesit-gorunus`, `uret.py`). Hatlar her açıda olabilir. Ölçek hat boyuna göre seçilir: 50 m'ye kadar 1/200, daha uzunsa 1/500. Gerekirse 3B görsel ve render üret (`gorsellestirici`).
+7. **Denetle** (`denetci`): PNG'ye çevir, kontrol listesinden geçir, hataları düzelt.
+8. **Gönder.** `SendUserFile` ile PDF'i (ve DXF/3dm) gönder, kısa bir özet ve varsayımları yaz.
+9. **Geri bildirimle döngü.** Düzeltmeyi yeni sürüm olarak üret ve neyin değiştiğini tek satırla söyle. Plan değiştiyse etkileşimli planı da yeniden üret.
+10. Aynı iş birden çok araçla yapılabiliyorsa ve kullanıcı isterse ya da fark önemliyse `karsilastirici` agent'ını çalıştır.
+11. İş bitince commit et ve dalı it.
 
 ## Alt agent'lar (`.claude/agents/`)
 | Agent | Görevi |
@@ -78,3 +85,4 @@ projeler/<proje-adi>/
 - Çıktılar sohbetten dosya olarak istenir; Rhino eklentisi istenmez.
 - Kullanıcı Windows ve Rhino kullanıyor; düzenlenebilir çıktı olarak DXF ve .3dm değerli.
 - Benzer işlerde araçların karşılaştırmalı sunulmasını istiyor.
+- İlk iş plandır. Kesit ve görünüş yerini kullanıcı etkileşimli plan üzerinde "Paint'te çizer gibi" seçer. Plandan kesit ve görünüşe, oradan 3B modele gidilir.

@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{PROJE}} · Etkileşimli Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a drafting-table instrument, quiet and exact; the drawing does the talking
+   IDEA: a printed plan sheet you mark up with a red pencil to say where to cut
+   PICTURE: the live plan itself, with the cut it produces beside it and the model below
+   COLOUR and TYPE: paper white, graphite black, one signal red for section lines; Archivo
+   LAYOUT: tools on top, plan left (largest), section and 3D model stacked right, list of cuts under the plan */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#141517);--ink:light-dark(#111,#ececec);--mut:light-dark(#6b6b6b,#9a9a9a);
+--line:light-dark(#d8d8d8,#34363a);--panel:light-dark(#f6f6f5,#1c1d20);--red:#e4002b;--paper:#fff;--graph:#111}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px max(2vw,12px);border-bottom:1px solid var(--line)}
+h1{font:800 22px/1.05 Archivo,sans-serif;font-stretch:112%;margin:0;letter-spacing:0}
+h1 small{display:block;font:400 13px/1.3 Archivo,sans-serif;color:var(--mut)}
+.tools{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+button,.btn{font:600 14px Archivo,sans-serif;min-height:40px;padding:0 14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
+button:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.red{background:var(--red);color:#fff;border-color:var(--red)}
+label.chk{display:flex;gap:6px;align-items:center;font-size:14px;min-height:40px;color:var(--mut)}
+main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:1px;background:var(--line);min-height:calc(100vh - 66px)}
+main>section{background:var(--bg);display:flex;flex-direction:column}
+.cap{display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:10px 14px 4px;font-size:13px;color:var(--mut)}
+.cap b{color:var(--ink);font-size:15px}
+#planWrap{position:relative;flex:1;min-height:420px;background:var(--paper);touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none}
+#planWrap.pan{cursor:grab}
+#plan{position:absolute;inset:0;width:100%;height:100%}
+#ipucu{position:absolute;left:12px;bottom:10px;right:12px;font-size:13px;color:#555;pointer-events:none}
+.right{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
+.right>div{display:flex;flex-direction:column;border-bottom:1px solid var(--line)}
+#kesitWrap{position:relative;flex:1;min-height:260px;background:var(--paper)}
+#kesit{position:absolute;inset:0;width:100%;height:100%}
+#ucWrap{position:relative;flex:1;min-height:280px;background:var(--paper)}
+#ucWrap canvas{position:absolute;inset:0;width:100%!important;height:100%!important}
+#ucDurum{position:absolute;inset:0;display:grid;place-items:center;color:#777;font-size:14px;text-align:center;padding:20px}
+#liste{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px;border-top:1px solid var(--line)}
+.hat{display:flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:6px;padding:3px 4px 3px 10px;font-size:14px}
+.hat.sec{border-color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
+.hat b{min-width:2ch;cursor:pointer}
+.hat button{min-height:32px;padding:0 8px;font-size:13px}
+.bos{color:var(--mut);font-size:14px;padding:6px 0}
+footer{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
+#durum{font-size:14px;color:var(--mut)}
+dialog{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:min(640px,92vw)}
+dialog textarea{width:100%;height:220px;font:12px/1.4 ui-monospace,monospace}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}.right{grid-template-rows:auto auto}#planWrap{min-height:62vh}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>{{PROJE}} · Etkileşimli Plan<small>Plan üzerinde hat çiz: kesit ve görünüş anında çıkar, 3B modelde yerini gör.</small></h1>
+  <div class="tools" role="toolbar" aria-label="Araçlar">
+    <button id="tKesit" aria-pressed="true" title="Plan üzerinde sürükleyerek kesit hattı çiz (K)">✎ Kesit çiz</button>
+    <button id="tGor" aria-pressed="false" title="Sürükleyerek görünüş hattı çiz; ok yönüne bakılır (G)">✎ Görünüş çiz</button>
+    <button id="tPan" aria-pressed="false" title="Planı kaydır (boşluk tuşu basılıyken de kayar)">✋ Kaydır</button>
+    <button id="tSigdir" title="Tasarım alanına sığdır">⤢ Sığdır</button>
+    <label class="chk"><input type="checkbox" id="yasla" checked> Dik açıya yasla</label>
+  </div>
+</header>
+<main>
+  <section>
+    <div class="cap"><b>Plan</b><span id="olcum">—</span></div>
+    <div id="planWrap"><svg id="plan" aria-label="Plan"></svg>
+      <div id="ipucu">Sürükle: hat çiz · uç noktaları tutup taşı · kırmızı oka tıkla: bakış yönünü çevir · tekerlek: yakınlaştır</div></div>
+    <div id="liste"></div>
+    <footer>
+      <button class="red" id="gonder">Claude'a gönder</button>
+      <button id="kopyala">JSON kopyala</button>
+      <button id="svgIndir" hidden>Kesiti SVG indir</button>
+      <span id="durum" role="status"></span>
+    </footer>
+  </section>
+  <section class="right">
+    <div><div class="cap"><b id="kBaslik">Kesit</b><span>önizleme · ölçekli pafta Claude'dan</span></div>
+      <div id="kesitWrap"><svg id="kesit" aria-label="Kesit önizlemesi"></svg></div></div>
+    <div><div class="cap"><b>3B model</b><label class="chk" style="min-height:0"><input type="checkbox" id="kirp" checked> Hattan kes</label></div>
+      <div id="ucWrap"><div id="ucDurum">3B model yükleniyor…</div></div></div>
+  </section>
+</main>
+<dialog id="dlg"><p>Bu metni sohbete yapıştır:</p><textarea id="dlgTxt" readonly></textarea><p><button id="dlgKapat">Kapat</button></p></dialog>
+
+<script>
+{
+const V = /*VERI*/null;
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const YON = ["DOĞU","KUZEYDOĞU","KUZEY","KUZEYBATI","BATI","GÜNEYBATI","GÜNEY","GÜNEYDOĞU"];
+const pusula = (x, y) => YON[((Math.round(Math.atan2(y, x) / (Math.PI / 4)) % 8) + 8) % 8];
+const kot = z => Math.abs(z) < 5 ? "±0.00" : (z > 0 ? "+" : "−") + (Math.abs(z) / 1000).toFixed(2);
+
+// ---------------- durum
+let hatlar = (V.hatlar || []).map(h => ({...h}));
+let secili = hatlar.length ? 0 : -1;
+let arac = "kesit";
+const harfler = "ABCDEFGHIJKLMNOPRSTUVYZ";
+function yeniAd(tur, n) {
+  if (tur === "kesit") { for (const c of harfler) if (!hatlar.some(h => h.ad === c)) return c; return "K" + hatlar.length; }
+  let ad = pusula(-n[0], -n[1]).replace("Ğ","G").replace("Ü","U"); let k = 2, a = ad;
+  while (hatlar.some(h => h.ad === a)) a = ad + k++;
+  return a;
+}
+const baslik = h => h.tur === "kesit" ? `${h.ad}-${h.ad} KESİTİ` : `${pusula(-h.yon[0], -h.yon[1])} GÖRÜNÜŞÜ`;
+
+// ---------------- plan
+const svg = $("plan"), wrap = $("planWrap");
+let vb = {x: V.merkez[0] - 60000, y: V.merkez[1] - 45000, w: 120000, h: 90000};
+const gPlan = document.createElementNS(NS, "g"), gHat = document.createElementNS(NS, "g"), gYazi = document.createElementNS(NS, "g");
+svg.append(gPlan, gHat, gYazi);
+const yol = pts => "M" + pts.map(p => p[0] + " " + (-p[1])).join("L") + "Z";
+function planCiz() {
+  let s = `<defs><pattern id="nokta" width="1500" height="1500" patternUnits="userSpaceOnUse"><circle cx="750" cy="750" r="170" fill="#9a9a9a"/></pattern></defs>`;
+  for (const r of V.yollar) s += `<path d="${yol(r.o)}${r.i.map(yol).join("")}" fill="#efefef" stroke="#777" stroke-width=".6" vector-effect="non-scaling-stroke" fill-rule="evenodd"/>`;
+  for (const f of V.yuzler.filter(f => f.m === "y")) s += `<path d="${yol(f.o)}" fill="url(#nokta)" stroke="#777" stroke-width=".6" vector-effect="non-scaling-stroke"/>`;
+  const cati = V.yuzler.filter(f => (f.m === "t" || f.m === "c") && f.o.every(p => Math.abs(p[2] - f.o[0][2]) < 1) && f.o[0][2] > 100)
+    .sort((a, b) => (a.m === "t") - (b.m === "t") || a.o[0][2] - b.o[0][2]);
+  for (const f of cati) {
+    const t = f.m === "t";
+    s += `<path d="${yol(f.o)}${f.i.map(yol).join("")}" fill="${t ? "#fff" : "#dcdcdc"}" stroke="${t ? "#111" : "#8a8a8a"}" stroke-width="${t ? 1.6 : .6}" vector-effect="non-scaling-stroke" fill-rule="evenodd"/>`;
+  }
+  gPlan.innerHTML = s;
+  // tasarim kotlari (cati merkezinde, ust uste binmeyen)
+  const kutular = []; let y = "";
+  for (const f of cati.filter(f => f.m === "t").reverse()) {
+    const cx = f.o.reduce((a, p) => a + p[0], 0) / f.o.length, cy = f.o.reduce((a, p) => a + p[1], 0) / f.o.length;
+    if (kutular.some(k => Math.abs(k[0] - cx) < 4200 && Math.abs(k[1] - cy) < 1800)) continue;
+    kutular.push([cx, cy]);
+    y += `<text x="${cx}" y="${-cy}" data-kot="1">${kot(f.o[0][2])}</text>`;
+  }
+  gYazi.innerHTML = y;
+}
+function gorunumAyarla() {
+  const W = wrap.clientWidth, H = wrap.clientHeight; if (!W || !H) return;
+  const k = Math.max(vb.w / W, vb.h / H); const w = W * k, h = H * k;
+  vb = {x: vb.x + (vb.w - w) / 2, y: vb.y + (vb.h - h) / 2, w, h};
+  svg.setAttribute("viewBox", `${vb.x} ${-vb.y - vb.h} ${vb.w} ${vb.h}`);
+  const px = vb.w / W; // mm per px
+  for (const t of gYazi.children) { t.setAttribute("font-size", 11 * px); t.setAttribute("text-anchor", "middle"); t.setAttribute("dominant-baseline", "middle");
+    t.setAttribute("font-family", "Archivo, sans-serif"); t.setAttribute("paint-order", "stroke"); t.setAttribute("stroke", "#fff"); t.setAttribute("stroke-width", 3 * px); }
+  hatCiz();
+  const m = 10 ** Math.floor(Math.log10(vb.w / 6)); $("olcum").textContent = `görünen genişlik ${(vb.w / 1000).toFixed(0)} m`;
+}
+const mmPx = () => vb.w / wrap.clientWidth;
+function sigdir() { vb = {x: V.merkez[0] - 45000, y: V.merkez[1] - 35000, w: 90000, h: 70000}; gorunumAyarla(); }
+
+function geo(h) {
+  const L = Math.hypot(h.yon[0], h.yon[1]); const n = [h.yon[0] / L, h.yon[1] / L];
+  return {p1: h.p1, p2: h.p2, n, r: [n[1], -n[0]]};
+}
+function hatCiz() {
+  const px = mmPx(); let s = "";
+  hatlar.forEach((h, i) => {
+    const {p1, p2, n} = geo(h), sec = i === secili, renk = h.tur === "kesit" ? "#e4002b" : "#1a5fd0";
+    const w = sec ? 2.4 : 1.6;
+    s += `<g data-i="${i}">`;
+    s += `<line x1="${p1[0]}" y1="${-p1[1]}" x2="${p2[0]}" y2="${-p2[1]}" stroke="${renk}" stroke-width="${w}" vector-effect="non-scaling-stroke" stroke-dasharray="${h.tur === "kesit" ? "14 4 2 4" : "6 4"}" data-tut="hat"/>`;
+    const m = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2], ok = 26 * px;
+    for (const p of [p1, p2, m]) {
+      const u = [p[0] + n[0] * ok, p[1] + n[1] * ok], d = [n[1] * 7 * px, -n[0] * 7 * px];
+      s += `<line x1="${p[0]}" y1="${-p[1]}" x2="${u[0]}" y2="${-u[1]}" stroke="${renk}" stroke-width="${w}" vector-effect="non-scaling-stroke"/>`;
+      s += `<path d="M${u[0] + n[0] * 9 * px} ${-(u[1] + n[1] * 9 * px)}L${u[0] + d[0]} ${-(u[1] + d[1])}L${u[0] - d[0]} ${-(u[1] - d[1])}Z" fill="${renk}" data-tut="yon" style="cursor:pointer"/>`;
+      if (p === m) break;
+    }
+    for (const [k, p] of [["p1", p1], ["p2", p2]]) {
+      s += `<circle cx="${p[0]}" cy="${-p[1]}" r="${(sec ? 7 : 5) * px}" fill="#fff" stroke="${renk}" stroke-width="2" vector-effect="non-scaling-stroke" data-tut="${k}" style="cursor:move"/>`;
+      s += `<text x="${p[0] - (p2[0] - p1[0]) / Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * 16 * px * (k === "p1" ? 1 : -1)}" y="${-(p[1] - (p2[1] - p1[1]) / Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) * 16 * px * (k === "p1" ? 1 : -1))}" font-size="${14 * px}" font-weight="800" fill="${renk}" text-anchor="middle" dominant-baseline="middle" font-family="Archivo, sans-serif">${esc(h.ad)}</text>`;
+    }
+    s += `</g>`;
+  });
+  if (cizim) { const {a, b} = cizim; s += `<line x1="${a[0]}" y1="${-a[1]}" x2="${b[0]}" y2="${-b[1]}" stroke="${arac === "kesit" ? "#e4002b" : "#1a5fd0"}" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }
+  gHat.innerHTML = s;
+}
+function listeCiz() {
+  const l = $("liste");
+  if (!hatlar.length) { l.innerHTML = `<span class="bos">Henüz hat yok. Plan üzerinde sürükleyerek bir kesit çiz.</span>`; return; }
+  l.innerHTML = hatlar.map((h, i) => `<span class="hat${i === secili ? " sec" : ""}" data-i="${i}"><b data-act="sec" title="Seç">${esc(baslik(h))}</b>
+    <button data-act="cevir" title="Bakış yönünü çevir">⇄</button><button data-act="model" title="3B modelde bu hatta git">3B</button><button data-act="sil" title="Sil">✕</button></span>`).join("");
+}
+$("liste").addEventListener("click", e => {
+  const b = e.target.closest("[data-act]"); if (!b) return; const i = +b.closest(".hat").dataset.i;
+  if (b.dataset.act === "sil") { hatlar.splice(i, 1); secili = Math.min(secili, hatlar.length - 1); }
+  else if (b.dataset.act === "cevir") { hatlar[i].yon = hatlar[i].yon.map(v => -v); secili = i; }
+  else { secili = i; if (b.dataset.act === "model") modeleGit(); }
+  guncelle();
+});
+
+// ---------------- etkilesim
+const pt = e => { const r = svg.getBoundingClientRect(); return [vb.x + (e.clientX - r.left) / r.width * vb.w, vb.y + vb.h - (e.clientY - r.top) / r.height * vb.h]; };
+let cizim = null, surukle = null, pan = null, bosluk = false; const parmak = new Map();
+function yasla(a, b) {
+  if (!$("yasla").checked) return b;
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy), t = Math.atan2(dy, dx);
+  const q = Math.PI / 2, rel = t - V.eksenAci, k = Math.round(rel / q), fark = rel - k * q;
+  if (Math.abs(fark) > 7 * Math.PI / 180) return b;
+  const tt = V.eksenAci + k * q; return [a[0] + L * Math.cos(tt), a[1] + L * Math.sin(tt)];
+}
+wrap.addEventListener("pointerdown", e => {
+  parmak.set(e.pointerId, [e.clientX, e.clientY]);
+  if (parmak.size === 2) { cizim = null; surukle = null; pan = {iki: true}; return; }
+  const tut = e.target.dataset && e.target.dataset.tut, gi = e.target.closest && e.target.closest("g[data-i]");
+  wrap.setPointerCapture(e.pointerId);
+  if (gi && tut) {
+    const i = +gi.dataset.i; secili = i;
+    if (tut === "yon") { hatlar[i].yon = hatlar[i].yon.map(v => -v); guncelle(); return; }
+    surukle = {i, tut, bas: pt(e), p1: [...hatlar[i].p1], p2: [...hatlar[i].p2]}; guncelle(false); return;
+  }
+  if (arac === "pan" || bosluk || e.button === 1) { pan = {x: e.clientX, y: e.clientY, vb: {...vb}}; return; }
+  const p = pt(e); cizim = {a: p, b: p};
+});
+wrap.addEventListener("pointermove", e => {
+  if (parmak.has(e.pointerId)) {
+    const once = [...parmak.values()]; parmak.set(e.pointerId, [e.clientX, e.clientY]);
+    if (parmak.size === 2 && pan && pan.iki) {
+      const simdi = [...parmak.values()], d0 = Math.hypot(once[0][0] - once[1][0], once[0][1] - once[1][1]), d1 = Math.hypot(simdi[0][0] - simdi[1][0], simdi[0][1] - simdi[1][1]);
+      const c = [(simdi[0][0] + simdi[1][0]) / 2, (simdi[0][1] + simdi[1][1]) / 2], c0 = [(once[0][0] + once[1][0]) / 2, (once[0][1] + once[1][1]) / 2];
+      const r = svg.getBoundingClientRect(), k = mmPx();
+      vb.x -= (c[0] - c0[0]) * k; vb.y += (c[1] - c0[1]) * k; zoom(d0 / Math.max(d1, 1), c[0], c[1]); return;
+    }
+  }
+  if (cizim) { cizim.b = yasla(cizim.a, pt(e)); hatCiz(); olcumYaz(cizim.a, cizim.b); }
+  else if (surukle) {
+    const h = hatlar[surukle.i], p = pt(e), d = [p[0] - surukle.bas[0], p[1] - surukle.bas[1]];
+    if (surukle.tut === "hat") { h.p1 = [surukle.p1[0] + d[0], surukle.p1[1] + d[1]]; h.p2 = [surukle.p2[0] + d[0], surukle.p2[1] + d[1]]; }
+    else if (surukle.tut === "p1") h.p1 = yasla(h.p2, p); else h.p2 = yasla(h.p1, p);
+    hatCiz(); olcumYaz(h.p1, h.p2); kesitPlanla();
+  } else if (pan && !pan.iki) {
+    const k = mmPx(); vb.x = pan.vb.x - (e.clientX - pan.x) * k; vb.y = pan.vb.y + (e.clientY - pan.y) * k; gorunumAyarla();
+  }
+});
+function birak(e) {
+  parmak.delete(e.pointerId);
+  if (cizim) {
+    const {a, b} = cizim; cizim = null;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 2000) {
+      const d = [b[0] - a[0], b[1] - a[1]], L = Math.hypot(...d);
+      let n = [-d[1] / L, d[0] / L];
+      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      if (arac === "gorunus" && (V.merkez[0] - m[0]) * n[0] + (V.merkez[1] - m[1]) * n[1] < 0) n = n.map(v => -v);
+      const R = v => Math.round(v / 10) * 10;
+      hatlar.push({ad: yeniAd(arac, n), tur: arac, p1: a.map(R), p2: b.map(R), yon: n.map(v => +v.toFixed(5))});
+      secili = hatlar.length - 1;
+    }
+    guncelle();
+  }
+  if (surukle) { const h = hatlar[surukle.i]; h.p1 = h.p1.map(v => Math.round(v / 10) * 10); h.p2 = h.p2.map(v => Math.round(v / 10) * 10); surukle = null; guncelle(); }
+  if (parmak.size === 0) pan = null;
+}
+wrap.addEventListener("pointerup", birak); wrap.addEventListener("pointercancel", birak);
+function zoom(f, cx, cy) {
+  const r = svg.getBoundingClientRect(), mx = vb.x + (cx - r.left) / r.width * vb.w, my = vb.y + vb.h - (cy - r.top) / r.height * vb.h;
+  const w = Math.min(Math.max(vb.w * f, 8000), 400000), k = w / vb.w;
+  vb = {x: mx - (mx - vb.x) * k, y: my - (my - vb.y) * k, w, h: vb.h * k}; gorunumAyarla();
+}
+wrap.addEventListener("wheel", e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0015), e.clientX, e.clientY); }, {passive: false});
+function olcumYaz(a, b) { $("olcum").textContent = `hat uzunluğu ${(Math.hypot(b[0] - a[0], b[1] - a[1]) / 1000).toFixed(2)} m`; }
+function aracSec(a) { arac = a; for (const [id, v] of [["tKesit", "kesit"], ["tGor", "gorunus"], ["tPan", "pan"]]) $(id).setAttribute("aria-pressed", a === v); wrap.classList.toggle("pan", a === "pan"); }
+$("tKesit").onclick = () => aracSec("kesit"); $("tGor").onclick = () => aracSec("gorunus"); $("tPan").onclick = () => aracSec("pan"); $("tSigdir").onclick = sigdir;
+document.addEventListener("keydown", e => {
+  if (e.target.closest("input,textarea")) return;
+  if (e.key === " ") { bosluk = true; wrap.classList.add("pan"); e.preventDefault(); }
+  if (e.key === "k" || e.key === "K") aracSec("kesit"); if (e.key === "g" || e.key === "G") aracSec("gorunus");
+  if ((e.key === "Delete" || e.key === "Backspace") && secili >= 0) { hatlar.splice(secili, 1); secili = hatlar.length - 1; guncelle(); }
+});
+document.addEventListener("keyup", e => { if (e.key === " ") { bosluk = false; wrap.classList.toggle("pan", arac === "pan"); } });
+
+// ---------------- kesit hesabi (model mm)
+const yatay = f => f.o.every(p => Math.abs(p[2] - f.o[0][2]) < 1);
+function kirp(P, f) { // Sutherland-Hodgman: f(p) >= 0
+  const out = [];
+  for (let k = 0; k < P.length; k++) {
+    const a = P[k], b = P[(k + 1) % P.length], da = f(a), db = f(b);
+    if (da >= 0) out.push(a);
+    if (da * db < 0) { const t = da / (da - db); out.push(a.map((v, j) => v + t * (b[j] - v))); }
+  }
+  return out;
+}
+const alan = P => Math.abs(P.reduce((s, p, k) => { const q = P[(k + 1) % P.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+function kesitHesapla(h) {
+  const {p1, p2, n, r} = geo(h), kes = h.tur === "kesit";
+  const T = p => [(p[0] - p1[0]) * r[0] + (p[1] - p1[1]) * r[1], (p[0] - p1[0]) * n[0] + (p[1] - p1[1]) * n[1], p[2]];
+  const b0 = (p2[0] - p1[0]) * r[0] + (p2[1] - p1[1]) * r[1], a = Math.min(0, b0), b = Math.max(0, b0);
+  const yz = V.yuzler.filter(f => f.m === "t" || f.m === "c").map(f => ({m: f.m, yat: yatay(f), o: f.o.map(T), i: f.i.map(d => d.map(T))}));
+  const seg = {t: [], c: []};
+  if (kes) for (const f of yz) for (const R of [f.o, ...f.i]) {
+    const P = [];
+    for (let k = 0; k < R.length; k++) {
+      const u = R[k], v = R[(k + 1) % R.length], d1 = u[1] - .5, d2 = v[1] - .5;
+      if (d1 * d2 < 0) { const t = d1 / (d1 - d2); P.push([u[0] + t * (v[0] - u[0]), u[2] + t * (v[2] - u[2])]); }
+    }
+    if (P.length < 2) continue;
+    const xs = P.map(p => p[0]), zs = P.map(p => p[1]), j = (Math.max(...xs) - Math.min(...xs)) > (Math.max(...zs) - Math.min(...zs)) ? 0 : 1;
+    P.sort((p, q) => p[j] - q[j]);
+    for (let k = 0; k + 1 < P.length; k += 2) seg[f.m].push([P[k], P[k + 1]]);
+  }
+  const halkalar = {};
+  for (const m of ["t", "c"]) { // segmentleri kapali halkalara bagla
+    const key = p => Math.round(p[0] / 20) + "," + Math.round(p[1] / 20), kom = new Map(), kul = new Set(), out = [];
+    seg[m].forEach((s, k) => { for (const e of [0, 1]) { const kk = key(s[e]); if (!kom.has(kk)) kom.set(kk, []); kom.get(kk).push([k, e]); } });
+    seg[m].forEach((s, k) => {
+      if (kul.has(k)) return; kul.add(k); const loop = [s[0], s[1]]; let son = s[1];
+      for (let g = 0; g < 2000; g++) {
+        const ad = (kom.get(key(son)) || []).find(([j]) => !kul.has(j)); if (!ad) break;
+        kul.add(ad[0]); son = seg[m][ad[0]][1 - ad[1]];
+        if (key(son) === key(loop[0])) break; loop.push(son);
+      }
+      if (loop.length >= 3) { const K = kirp(kirp(loop, p => p[0] - a), p => b - p[0]); if (K.length >= 3 && alan(K) > 1e4) out.push(K); }
+    });
+    halkalar[m] = out;
+  }
+  const gor = [];
+  for (const f of yz) {
+    if (f.yat) continue;
+    let P = kirp(f.o, p => p[1] - .5); if (P.length < 3) continue;
+    const derin = P.reduce((s, p) => s + p[1], 0) / P.length; if (derin > 90000) continue;
+    let Q = P.map(p => [p[0], p[2]]); Q = kirp(kirp(Q, p => p[0] - a), p => b - p[0]);
+    if (Q.length < 3 || alan(Q) < 2e5) continue;
+    gor.push({d: derin, t: f.m === "t", P: Q});
+  }
+  gor.sort((x, y) => y.d - x.d);
+  const tasIz = [...gor.filter(g => g.t && g.d < 40000).map(g => g.P), ...halkalar.t];
+  const sev = [...new Set(tasIz.map(P => Math.round(Math.max(...P.map(p => p[1])) / 10) * 10))].filter(z => z > 100).sort((x, y) => x - y);
+  const zmax = Math.max(6000, ...gor.map(g => Math.max(...g.P.map(p => p[1]))), ...halkalar.c.flat().map(p => p[1]), ...halkalar.t.flat().map(p => p[1]));
+  return {a, b, gor, halkalar, sev, zmax, kes, r, n, h};
+}
+let sonKesit = null;
+function kesitCiz(K) {
+  const s = $("kesit"), W = s.clientWidth, H = s.clientHeight;
+  if (!K) { s.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="#888" font-size="14" font-family="Archivo, system-ui, sans-serif">Planda bir hat çiz ya da seç</text>`; $("kBaslik").textContent = "Kesit"; return; }
+  $("kBaslik").textContent = baslik(K.h);
+  const sol = 74, sag = 16, ust = 26, alt = 40;
+  const k = Math.min((W - sol - sag) / (K.b - K.a), (H - ust - alt) / (K.zmax + 2000));
+  const X = x => sol + (x - K.a) * k, Y = z => H - alt - z * k;
+  const P = Q => "M" + Q.map(p => X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join("L") + "Z";
+  let o = `<defs><pattern id="tar" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#999" stroke-width=".8"/></pattern></defs>`;
+  o += `<rect x="${X(K.a)}" y="${Y(0)}" width="${(K.b - K.a) * k}" height="${1500 * k}" fill="url(#tar)"/>`;
+  for (const g of K.gor) {
+    const yakin = g.d < 25000, sw = g.t ? (yakin ? 1.2 : .9) : (yakin ? .8 : .45), c = g.t ? (yakin ? "#111" : "#444") : (yakin ? "#555" : "#a0a0a0");
+    o += `<path d="${P(g.P)}" fill="#fff" stroke="${c}" stroke-width="${sw}" stroke-linejoin="miter"/>`;
+  }
+  for (const Q of K.halkalar.c) o += `<path d="${P(Q)}" fill="#bdbdbd" stroke="#111" stroke-width="2"/>`;
+  for (const Q of K.halkalar.t) o += `<path d="${P(Q)}" fill="#111" stroke="#111" stroke-width="2"/>`;
+  o += `<line x1="${X(K.a)}" y1="${Y(0)}" x2="${X(K.b)}" y2="${Y(0)}" stroke="#111" stroke-width="2"/>`;
+  let once = -1e9;
+  for (const z of [0, ...K.sev]) {
+    const x = sol - 10, y = Y(z), kay = z - once < 800 ? -12 : 0; once = z;
+    o += `<path d="M${x} ${y}l-5 -7h10z" fill="#fff" stroke="#111" stroke-width=".9"/><line x1="${x - 40}" y1="${y}" x2="${x + 8}" y2="${y}" stroke="#111" stroke-width=".7"/>`;
+    o += `<line x1="${x + 8}" y1="${y}" x2="${X(K.a) + 4}" y2="${y}" stroke="#ccc" stroke-dasharray="3 2" stroke-width=".7"/>`;
+    o += `<text x="${x - 8}" y="${y - 10 + kay}" text-anchor="end" font-size="12" font-family="Archivo, system-ui, sans-serif" fill="#111">${kot(z)}</text>`;
+  }
+  o += `<text x="${X(K.a) + 4}" y="${H - 12}" font-size="12" fill="#888" font-family="Archivo, system-ui, sans-serif">${pusula(-K.r[0], -K.r[1])}</text>`;
+  o += `<text x="${X(K.b) - 4}" y="${H - 12}" font-size="12" fill="#888" text-anchor="end" font-family="Archivo, system-ui, sans-serif">${pusula(K.r[0], K.r[1])}</text>`;
+  const m10 = 10000 * k; // 10 m cubuk
+  o += `<g transform="translate(${W - sag - m10 - 22} ${ust - 12})"><rect width="${m10 / 2}" height="4" fill="#111"/><rect x="${m10 / 2}" width="${m10 / 2}" height="4" fill="#fff" stroke="#111" stroke-width=".7"/><text x="0" y="16" font-size="11" font-family="Archivo, system-ui, sans-serif">0</text><text x="${m10}" y="16" font-size="11" text-anchor="middle" font-family="Archivo, system-ui, sans-serif">10 m</text></g>`;
+  s.innerHTML = o;
+}
+let kesitBekle = 0;
+function kesitPlanla() { cancelAnimationFrame(kesitBekle); kesitBekle = requestAnimationFrame(() => { sonKesit = secili >= 0 ? kesitHesapla(hatlar[secili]) : null; kesitCiz(sonKesit); ucKesit(); }); }
+new ResizeObserver(() => { gorunumAyarla(); kesitCiz(sonKesit); ucBoyut(); }).observe(document.body);
+
+function guncelle(liste = true) { hatCiz(); if (liste) listeCiz(); kesitPlanla(); try { localStorage.setItem("ep-" + V.proje, JSON.stringify(hatlar)); } catch (e) {} }
+
+// ---------------- 3B model (three.js)
+let U = null;
+function scriptYukle(src) { return new Promise((ok, red) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = red; document.head.append(s); }); }
+async function ucKur() {
+  try {
+    await scriptYukle("https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js");
+    await scriptYukle("https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js");
+  } catch (e) { $("ucDurum").textContent = "3B kütüphanesi yüklenemedi. Plan ve kesit yine çalışır."; return; }
+  const T = window.THREE, el = $("ucWrap");
+  const ren = new T.WebGLRenderer({antialias: true}); ren.setPixelRatio(Math.min(devicePixelRatio, 2)); ren.localClippingEnabled = true; ren.setClearColor(0xffffff);
+  el.append(ren.domElement); $("ucDurum").remove();
+  const sah = new T.Scene(), kam = new T.PerspectiveCamera(35, 1, 1, 3000);
+  sah.add(new T.HemisphereLight(0xffffff, 0xbdbdbd, .85)); const gn = new T.DirectionalLight(0xffffff, .55); gn.position.set(60, 120, 40); sah.add(gn);
+  const W3 = p => new T.Vector3(p[0] / 1000, p[2] / 1000, -p[1] / 1000);
+  const duz = new T.Plane(new T.Vector3(1, 0, 0), 0);
+  const gruplar = {t: [], c: [], y: [], z: []};
+  for (const f of V.yuzler) {
+    const R = f.o; if (R.length < 3) continue;
+    let nx = 0, ny = 0, nz = 0;
+    for (let k = 0; k < R.length; k++) { const a = R[k], b = R[(k + 1) % R.length]; nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]); }
+    const ax = Math.abs(nx) > Math.abs(ny) && Math.abs(nx) > Math.abs(nz) ? [1, 2] : Math.abs(ny) > Math.abs(nz) ? [0, 2] : [0, 1];
+    const v2 = R => R.map(p => new T.Vector2(p[ax[0]], p[ax[1]]));
+    let tri; try { tri = T.ShapeUtils.triangulateShape(v2(R), f.i.map(v2)); } catch (e) { continue; }
+    const tum = [...R, ...f.i.flat()];
+    for (const t of tri) for (const j of t) gruplar[f.m].push(W3(tum[j]));
+  }
+  const mats = {t: 0x8f8f8f, c: 0xffffff, y: 0xdfe8d6, z: 0xf3f3f3}, matList = [];
+  for (const [m, pts] of Object.entries(gruplar)) {
+    if (!pts.length) continue;
+    const g = new T.BufferGeometry().setFromPoints(pts); g.computeVertexNormals();
+    const mat = new T.MeshLambertMaterial({color: mats[m], side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1});
+    matList.push(mat); sah.add(new T.Mesh(g, mat));
+    if (m === "t" || m === "c") { const lm = new T.LineBasicMaterial({color: m === "t" ? 0x111111 : 0x777777}); matList.push(lm); sah.add(new T.LineSegments(new T.EdgesGeometry(g, 20), lm)); }
+  }
+  const kapak = new T.Group(); sah.add(kapak);
+  const hatGrup = new T.Group(); sah.add(hatGrup);
+  const ctr = new T.OrbitControls(kam, ren.domElement); ctr.enableDamping = true;
+  const c0 = W3([V.merkez[0], V.merkez[1], 4000]); ctr.target.copy(c0); kam.position.set(c0.x + 70, 60, c0.z + 80);
+  U = {T, ren, sah, kam, ctr, duz, matList, kapak, hatGrup, W3, hedef: null};
+  (function dongu() { requestAnimationFrame(dongu);
+    if (U.hedef) { kam.position.lerp(U.hedef.k, .12); ctr.target.lerp(U.hedef.t, .12); if (kam.position.distanceTo(U.hedef.k) < .05) U.hedef = null; }
+    ctr.update(); ren.render(sah, kam); })();
+  new ResizeObserver(ucBoyut).observe(el); ucBoyut(); ucKesit();
+}
+function ucBoyut() { if (!U) return; const el = $("ucWrap"), w = el.clientWidth, h = el.clientHeight; U.ren.setSize(w, h, false); U.kam.aspect = w / Math.max(h, 1); U.kam.updateProjectionMatrix(); }
+function ucKesit() {
+  if (!U) return; const {T, duz, matList, kapak, hatGrup, W3} = U;
+  kapak.clear(); hatGrup.clear();
+  const K = sonKesit, aktif = K && $("kirp").checked && K.kes;
+  for (const m of matList) m.clippingPlanes = aktif ? [duz] : [];
+  if (!K) return;
+  const {p1, n, r} = geo(K.h);
+  const nn = new T.Vector3(n[0], 0, -n[1]).normalize(); duz.normal.copy(nn); duz.constant = -nn.dot(W3([p1[0], p1[1], 0])) + 0.002;
+  const yer = (u, z) => W3([p1[0] + r[0] * u, p1[1] + r[1] * u, z]);
+  if (aktif) for (const [m, renk] of [["t", 0x111111], ["c", 0xbdbdbd]]) for (const Q of K.halkalar[m]) {
+    let tri; try { tri = T.ShapeUtils.triangulateShape(Q.map(p => new T.Vector2(p[0], p[1])), []); } catch (e) { continue; }
+    const pts = []; for (const t of tri) for (const j of t) pts.push(yer(Q[j][0], Q[j][1]));
+    kapak.add(new T.Mesh(new T.BufferGeometry().setFromPoints(pts), new T.MeshBasicMaterial({color: renk, side: T.DoubleSide})));
+  }
+  const renk = K.kes ? 0xe4002b : 0x1a5fd0, zt = K.zmax + 2000;
+  const kose = [yer(K.a, 0), yer(K.b, 0), yer(K.b, zt), yer(K.a, zt)];
+  hatGrup.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(kose), new T.LineBasicMaterial({color: renk})));
+  if (!aktif) { const g = new T.BufferGeometry().setFromPoints([kose[0], kose[1], kose[2], kose[0], kose[2], kose[3]]);
+    hatGrup.add(new T.Mesh(g, new T.MeshBasicMaterial({color: renk, transparent: true, opacity: .12, side: T.DoubleSide, depthWrite: false}))); }
+}
+function modeleGit() {
+  if (!U || secili < 0) return; const K = kesitHesapla(hatlar[secili]), {p1, n, r} = geo(K.h);
+  const um = (K.a + K.b) / 2, mx = p1[0] + r[0] * um, my = p1[1] + r[1] * um, L = (K.b - K.a) / 1000;
+  const D = Math.max(K.b - K.a, 40000) * 1.1;
+  const t = U.W3([mx, my, 5000]), k = U.W3([mx - n[0] * D, my - n[1] * D, D * 0.5]);
+  U.hedef = {t, k};
+  document.querySelector(".right").scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+$("kirp").onchange = ucKesit;
+
+// ---------------- gonder / kopyala / indir
+const disaAktar = () => ({proje: V.proje, zaman: new Date().toLocaleString("tr-TR"), hatlar: hatlar.map(({ad, tur, p1, p2, yon}) => ({ad, tur, p1, p2, yon}))});
+let db = null;
+$("gonder").onclick = async () => {
+  if (!db) { $("kopyala").click(); $("durum").textContent = "Doğrudan gönderim bu görünümde yok; JSON'u sohbete yapıştır."; return; }
+  try { await db.doc("hatlar/guncel").set(disaAktar()); $("durum").textContent = `Gönderildi (${hatlar.length} hat). Sohbete “hatları aldın mı” yazman yeterli.`; }
+  catch (e) { $("durum").textContent = "Gönderilemedi: " + (e && e.message ? e.message : "bilinmeyen hata") + ". JSON kopyala'yı kullan."; }
+};
+$("kopyala").onclick = async () => {
+  const t = JSON.stringify(disaAktar());
+  try { await navigator.clipboard.writeText(t); $("durum").textContent = "Kopyalandı; sohbete yapıştır."; }
+  catch (e) { $("dlgTxt").value = t; $("dlg").showModal(); }
+};
+$("dlgKapat").onclick = () => $("dlg").close();
+let indir = null;
+$("svgIndir").onclick = async () => {
+  if (!indir || !sonKesit) return;
+  const s = $("kesit"), t = `<svg xmlns="${NS}" width="${s.clientWidth}" height="${s.clientHeight}">${s.innerHTML}</svg>`;
+  try { await indir.save({filename: `${baslik(sonKesit.h).replace(/\s+/g, "_")}.svg`, data: new Blob([t], {type: "image/svg+xml"})}); } catch (e) {}
+};
+
+// ---------------- baslat
+try { const k = JSON.parse(localStorage.getItem("ep-" + V.proje) || "null"); if (Array.isArray(k) && k.length) { hatlar = k; secili = 0; } } catch (e) {}
+planCiz(); sigdir(); listeCiz(); kesitPlanla(); ucKur();
+if (window.claude && window.claude.use) {
+  claude.use("db").then(async d => {
+    db = d; if (!d) return;
+    try { const s = await d.doc("hatlar/guncel").get(); const v = s && (s.data ? (typeof s.data === "function" ? s.data() : s.data) : s);
+      if (v && Array.isArray(v.hatlar) && v.hatlar.length && !localStorage.getItem("ep-" + V.proje)) { hatlar = v.hatlar; secili = 0; guncelle(); } } catch (e) {}
+  }).catch(() => {});
+  claude.use("downloads").then(d => { indir = d; if (d) $("svgIndir").hidden = false; }).catch(() => {});
+}
+}
+</script>
+</body>
+</html>

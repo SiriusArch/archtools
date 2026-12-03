@@ -11,48 +11,6 @@
   "cevre_katmanlari": [
     "Binalar"
   ],
-  "kesitler": {
-    "A": {
-      "eksen": "y",
-      "deger": 0,
-      "bakis": 1,
-      "aralik": [
-        -25000,
-        25000
-      ],
-      "aciklama": "dogu-bati, kuzeye bakis"
-    },
-    "B": {
-      "eksen": "x",
-      "deger": -10000,
-      "bakis": 1,
-      "aralik": [
-        -25000,
-        25000
-      ],
-      "aciklama": "kuzey-guney, doguya bakis"
-    }
-  },
-  "gorunusler": {
-    "GUNEY": {
-      "eksen": "y",
-      "deger": -24500,
-      "bakis": 1,
-      "aralik": [
-        -25000,
-        25000
-      ]
-    },
-    "DOGU": {
-      "eksen": "x",
-      "deger": 18500,
-      "bakis": -1,
-      "aralik": [
-        -25000,
-        25000
-      ]
-    }
-  },
   "vaziyet": {
     "olcek": 500,
     "kirp": [
@@ -64,5 +22,72 @@
   },
   "kesit_olcek": 200,
   "tarih": "02.12.2026",
-  "surum": "v1"
+  "surum": "v1",
+  "hatlar": [
+    {
+      "ad": "A",
+      "tur": "kesit",
+      "p1": [
+        -25000,
+        0
+      ],
+      "p2": [
+        25000,
+        0
+      ],
+      "yon": [
+        0,
+        1
+      ]
+    },
+    {
+      "ad": "B",
+      "tur": "kesit",
+      "p1": [
+        -10000,
+        -25000
+      ],
+      "p2": [
+        -10000,
+        25000
+      ],
+      "yon": [
+        1,
+        0
+      ]
+    },
+    {
+      "ad": "GUNEY",
+      "tur": "gorunus",
+      "p1": [
+        -25000,
+        -24500
+      ],
+      "p2": [
+        25000,
+        -24500
+      ],
+      "yon": [
+        0,
+        1
+      ]
+    },
+    {
+      "ad": "DOGU",
+      "tur": "gorunus",
+      "p1": [
+        18500,
+        -25000
+      ],
+      "p2": [
+        18500,
+        25000
+      ],
+      "yon": [
+        -1,
+        0
+      ]
+    }
+  ],
+  "hatlar_not": "Kesit/gorunus hatlari: p1-p2 plan uzerinde (mm), yon = bakis yonu (birim vektor). Etkilesimli plan bu listeyi uretir."
 }

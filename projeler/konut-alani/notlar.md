@@ -12,3 +12,6 @@
   - `aksonometri.png`: siyah beyaz, tasarım binaları gri. Üretim: `blender -b --factory-startup --python uret_gorunum.py -- <png> akso`.
   - `render_rendershop_kus.jpg`: RenderShop render'ı (10 kredi; altlık `kutle_kus.png`). Bu 1024 px'lik önizleme kopyası; 2K asıl görsel RenderShop projesinde. Render öndeki mevcut büyük binayı yola çevirdi, yani geometriyi birebir korumadı.
 - Varsayımlar: kuzey +Y yönü; ±0.00 zemin üstü; avlu yüzeyi +0.04 olarak modellenmiş, planda ±0.00 yazıldı. Binalar yalnızca kütle olduğu için kat, aks ve pencere gösterilmedi.
+- v2: Etkileşimli plan (`cikti/v2/etkilesimli_plan.html`).
+  - Artifact slug: 2e49d8de-b7e8-4bd7-93d4-a9440e8269aa (https://claude.ai/artifact/6iXH76BRjr3mLx6xV4FHFX). Hatlar `hatlar/guncel` belgesinde.
+  - `uret.py` artık her açıdaki hattı işliyor (`model.json` → `hatlar`).
