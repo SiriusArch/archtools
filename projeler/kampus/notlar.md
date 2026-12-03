@@ -24,3 +24,12 @@ ortak koridorlu, hiyerarşik, temiz-kirli ayrımlı.
 
 ## Sürümler
 - v1: ihtiyaç programı + tip WC çekirdeği + ilişki şeması.
+
+## Arazi (v1, P-01)
+- Kaynak: kullanıcının SketchUp dosyası `kaynak/arazi.skb` (konut-alani ile aynı kent dokusu, farklı orijin).
+  Yüzler `kaynak/arazi_yuzler.json`; `arazi.py` yerel koordinata çevirir (orijin eski yeşil alan merkezi, 4.70° döndürülmüş).
+- Mevcut yeşil alan 31.3 × 43.6 = 1365 m² → parsel 30 × 40 = 1200 m², ortasına oturtuldu.
+- Ada dört yandan sokakla çevrili. Sokak aksları (yerel mm): batı −17750, doğu +17250, kuzey +24750, güney −23250.
+- Giriş analizi: sokak orta çizgisi ağı, talep = çevre binalar (taban × kat) + şehir dışına uzanan sokak uçları,
+  ağırlıklı 4-medyan. Sonuç dört köşe: G1 KB %36 (ana), G2 KD %27, G3 GD %22, G4 GB %15.
+  Giriş ekseni kavşak merkezine bakar; köşelerde 3.5 m pah. Bulgular `model.json` → `arazi`.

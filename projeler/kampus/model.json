@@ -1,0 +1,141 @@
+{
+ "proje": "kampus",
+ "arazi": {
+  "parsel_mm": [
+   30000,
+   40000
+  ],
+  "parsel": [
+   [
+    15000,
+    -20000
+   ],
+   [
+    15000,
+    20000
+   ],
+   [
+    -15000,
+    20000
+   ],
+   [
+    -15000,
+    -20000
+   ]
+  ],
+  "eski_yesil_m2": 1365.2,
+  "donusum": {
+   "merkez_dunya": [
+    -40021.0,
+    108495.5
+   ],
+   "aci_derece": 4.699219043522913,
+   "aciklama": "yerel = dondur(dunya - merkez, +aci); dunya = dondur(yerel, -aci) + merkez"
+  },
+  "girisler": [
+   {
+    "x": -15000,
+    "y": 20000,
+    "kenar": "kuzey",
+    "pay": 0.357,
+    "sokak_dugum": [
+     -17750,
+     20250
+    ],
+    "analiz_xy": [
+     -15000,
+     20000
+    ],
+    "kose": "KB",
+    "kavsak": [
+     -17750,
+     24750
+    ],
+    "yon": [
+     -0.501,
+     0.8654
+    ],
+    "ad": "G1"
+   },
+   {
+    "x": 15000,
+    "y": 20000,
+    "kenar": "kuzey",
+    "pay": 0.27,
+    "sokak_dugum": [
+     17250,
+     19750
+    ],
+    "analiz_xy": [
+     15000,
+     20000
+    ],
+    "kose": "KD",
+    "kavsak": [
+     17250,
+     24750
+    ],
+    "yon": [
+     0.4281,
+     0.9037
+    ],
+    "ad": "G2"
+   },
+   {
+    "x": 15000,
+    "y": -20000,
+    "kenar": "güney",
+    "pay": 0.219,
+    "sokak_dugum": [
+     16750,
+     -20250
+    ],
+    "analiz_xy": [
+     15000,
+     -20000
+    ],
+    "kose": "GD",
+    "kavsak": [
+     17250,
+     -23250
+    ],
+    "yon": [
+     0.5692,
+     -0.8222
+    ],
+    "ad": "G3"
+   },
+   {
+    "x": -15000,
+    "y": -20000,
+    "kenar": "güney",
+    "pay": 0.154,
+    "sokak_dugum": [
+     -13750,
+     -23250
+    ],
+    "analiz_xy": [
+     -14000,
+     -20000
+    ],
+    "kose": "GB",
+    "kavsak": [
+     -17750,
+     -23250
+    ],
+    "yon": [
+     -0.6459,
+     -0.7634
+    ],
+    "ad": "G4"
+   }
+  ],
+  "sokak_akslari": {
+   "bati": -17750,
+   "dogu": 17250,
+   "kuzey": 24750,
+   "guney": -23250
+  },
+  "analiz": "kaynak/arazi_yerel.json (arazi.py)"
+ }
+}
