@@ -1,0 +1,352 @@
+{
+ "proje": "Atölye ve Konaklama Kampüsü",
+ "arazi_m2": 1200,
+ "kat": "tek katlı, modüler, geniş açılı (105°–150°) asimetrik pavyonlar",
+ "modul": {
+  "planlama_m": 0.6,
+  "yapi_m": 3.6,
+  "not": "Pavyon akslari 3.60 m; ic bolmeler 0.60 m planlama modulune oturur. Acili kirilmalar yalniz pavyonlarin birlesim derzlerinde."
+ },
+ "brut_katsayi": 1.15,
+ "wc_cekirdegi": {
+  "ad": "WC çekirdeği (tip)",
+  "yerler": [
+   "Kafe",
+   "Konaklama",
+   "Çocuk atölyesi",
+   "Yetişkin atölyesi"
+  ],
+  "elemanlar": [
+   {
+    "ad": "Engelli WC",
+    "adet": 2,
+    "olcu": "1.80 × 2.20",
+    "m2": 3.96,
+    "bolge": "temiz",
+    "not": "Ø150 cm dönme dairesi, dışa açılan 90 cm kapı, tutunma barları (TS 9111)"
+   },
+   {
+    "ad": "Kadın WC kabini",
+    "adet": 2,
+    "olcu": "0.90 × 1.50",
+    "m2": 1.35,
+    "bolge": "temiz",
+    "not": "Kapı dışa (lavabo holüne) açılır"
+   },
+   {
+    "ad": "Erkek WC kabini",
+    "adet": 2,
+    "olcu": "0.90 × 1.50",
+    "m2": 1.35,
+    "bolge": "temiz",
+    "not": "Kapı dışa (lavabo holüne) açılır"
+   },
+   {
+    "ad": "Kadın lavabo holü",
+    "adet": 1,
+    "olcu": "1.80 × 1.40",
+    "m2": 2.52,
+    "bolge": "temiz",
+    "not": "2 lavabo, ayna, el kurutma"
+   },
+   {
+    "ad": "Erkek lavabo holü",
+    "adet": 1,
+    "olcu": "1.80 × 1.40",
+    "m2": 2.52,
+    "bolge": "temiz",
+    "not": "2 lavabo, ayna, el kurutma"
+   },
+   {
+    "ad": "Ortak temiz koridor",
+    "adet": 1,
+    "olcu": "3.60 × 1.50",
+    "m2": 5.4,
+    "bolge": "temiz",
+    "not": "Birimden girilir; lavabo hollerine ve engelli WC'lere dağıtır"
+   },
+   {
+    "ad": "Tesisat şaftı (kabin arkası)",
+    "adet": 1,
+    "olcu": "3.60 × 0.30",
+    "m2": 1.08,
+    "bolge": "kirli",
+    "not": "Gömme rezervuar ve borular; iki kirli odayı birleştirir"
+   },
+   {
+    "ad": "Temizlik odası + servis girişi",
+    "adet": 1,
+    "olcu": "1.80 × 2.50",
+    "m2": 4.5,
+    "bolge": "kirli",
+    "not": "Dışarıdan ayrı kapı; temizlik arabası, lavabo"
+   },
+   {
+    "ad": "Çöp ve tesisat odası",
+    "adet": 1,
+    "olcu": "1.80 × 2.50",
+    "m2": 4.5,
+    "bolge": "kirli",
+    "not": "Atık, sayaç ve vanalar; dışarıdan ayrı kapı"
+   }
+  ],
+  "hiyerarsi": [
+   "Kamusal: birim içi, koridor",
+   "Yarı kamusal: ortak temiz koridor",
+   "Yarı özel: kadın / erkek lavabo holü",
+   "Özel: kabin ve engelli WC"
+  ],
+  "temiz_kirli": "Temiz hat: kullanıcı girişi → koridor → lavabo holü → kabin. Kirli hat: kabinlerin arkasındaki servis koridoru, tesisat şaftı ve temizlik nişi; personel dışarıdan ayrı kapıyla girer, kullanıcı hattını kesmez.",
+  "boyut": "7.20 × 4.70 m (2 yapı modülü × 4.70)"
+ },
+ "birimler": [
+  {
+   "kod": "A1",
+   "pavyon": "A · Giriş",
+   "ad": "Lobi",
+   "kisi": "10 (2 danışan + 8 müşteri)",
+   "olcut": "banko 2×4.0 m² + bekleme 8×1.5 m² + rüzgârlık 6 m²",
+   "net": 26,
+   "not": "Ana giriş; sergiye, kafeye ve atölyelere ilk dağılım noktası"
+  },
+  {
+   "kod": "A2",
+   "pavyon": "A · Giriş",
+   "ad": "Herkese açık bekleme",
+   "kisi": "20",
+   "olcut": "1.30 m²/kişi (oturma + geçiş)",
+   "net": 26,
+   "not": "Lobiye açık, cam cepheyle peyzaja bakar"
+  },
+  {
+   "kod": "A3",
+   "pavyon": "A · Giriş",
+   "ad": "Teknik oda",
+   "kisi": "-",
+   "olcut": "ısıtma-soğutma, elektrik panosu",
+   "net": 8,
+   "not": "Önerilen ek; servis yolundan erişim"
+  },
+  {
+   "kod": "B1",
+   "pavyon": "B · Sergi",
+   "ad": "Sergi alanı",
+   "kisi": "20",
+   "olcut": "3.0 m²/kişi (galeri)",
+   "net": 60,
+   "not": "Esnek açık alan, üstten ve kuzeyden doğal ışık"
+  },
+  {
+   "kod": "B2",
+   "pavyon": "B · Sergi",
+   "ad": "Satış alanı",
+   "kisi": "10",
+   "olcut": "2.5 m²/kişi + kasa",
+   "net": 25,
+   "not": "Sergi çıkışında; sergiye doğrudan bağlı"
+  },
+  {
+   "kod": "B3",
+   "pavyon": "B · Sergi",
+   "ad": "Satış deposu",
+   "kisi": "-",
+   "olcut": "raf + hazırlık",
+   "net": 5,
+   "not": "Satışın arkasında"
+  },
+  {
+   "kod": "B4",
+   "pavyon": "B · Sergi",
+   "ad": "Danışma alanı",
+   "kisi": "7 (2 danışman + 5)",
+   "olcut": "2 masa × 6 m² + 5 × 1.5 m² oturma",
+   "net": 20,
+   "not": "Sergiye ve satışa bağlı, yarı kapalı"
+  },
+  {
+   "kod": "C1",
+   "pavyon": "C · Kafe",
+   "ad": "Kafe oturma",
+   "kisi": "20",
+   "olcut": "1.4 m²/kişi",
+   "net": 28,
+   "not": "Avluya ve dış terasa açılır"
+  },
+  {
+   "kod": "C2",
+   "pavyon": "C · Kafe",
+   "ad": "Bar ve servis",
+   "kisi": "2 personel",
+   "olcut": "tezgah + kasa",
+   "net": 8,
+   "not": ""
+  },
+  {
+   "kod": "C3",
+   "pavyon": "C · Kafe",
+   "ad": "Hazırlık mutfağı",
+   "kisi": "-",
+   "olcut": "soğuk-sıcak hazırlık, bulaşık",
+   "net": 12,
+   "not": "Kirli hat: servis kapısı, çöp"
+  },
+  {
+   "kod": "C4",
+   "pavyon": "C · Kafe",
+   "ad": "Kafe deposu",
+   "kisi": "-",
+   "olcut": "kuru gıda + soğuk dolap",
+   "net": 4,
+   "not": ""
+  },
+  {
+   "kod": "C5",
+   "pavyon": "C · Kafe",
+   "ad": "WC çekirdeği",
+   "kisi": "2E + 2K + 2Er",
+   "olcut": "tip çekirdek",
+   "net": 34,
+   "not": "Bkz. WC çekirdeği"
+  },
+  {
+   "kod": "D1",
+   "pavyon": "D · Çocuk",
+   "ad": "Çocuk atölyesi",
+   "kisi": "15 (+2 eğitmen)",
+   "olcut": "3.5 m²/çocuk",
+   "net": 53,
+   "not": "Güney-doğu ışığı, parka doğrudan çıkış"
+  },
+  {
+   "kod": "D2",
+   "pavyon": "D · Çocuk",
+   "ad": "Çocuk atölyesi malzeme",
+   "kisi": "-",
+   "olcut": "dolap + lavabo",
+   "net": 5,
+   "not": ""
+  },
+  {
+   "kod": "D3",
+   "pavyon": "D · Çocuk",
+   "ad": "Veli bekleme",
+   "kisi": "20",
+   "olcut": "1.30 m²/kişi",
+   "net": 26,
+   "not": "Atölyeyi ve parkı camdan görür"
+  },
+  {
+   "kod": "D4",
+   "pavyon": "D · Çocuk",
+   "ad": "WC çekirdeği",
+   "kisi": "2E + 2K + 2Er",
+   "olcut": "tip çekirdek + çocuk lavabosu",
+   "net": 34,
+   "not": "Bkz. WC çekirdeği"
+  },
+  {
+   "kod": "E1",
+   "pavyon": "E · Yetişkin",
+   "ad": "Yetişkin atölyesi",
+   "kisi": "15 (+1 eğitmen)",
+   "olcut": "4.0 m²/kişi (tezgahlı)",
+   "net": 60,
+   "not": "Kuzey ışığı tercih edilir"
+  },
+  {
+   "kod": "E2",
+   "pavyon": "E · Yetişkin",
+   "ad": "Yetişkin atölyesi malzeme",
+   "kisi": "-",
+   "olcut": "dolap + lavabo",
+   "net": 5,
+   "not": ""
+  },
+  {
+   "kod": "E3",
+   "pavyon": "E · Yetişkin",
+   "ad": "WC çekirdeği",
+   "kisi": "2E + 2K + 2Er",
+   "olcut": "tip çekirdek",
+   "net": 34,
+   "not": "Bkz. WC çekirdeği"
+  },
+  {
+   "kod": "E4",
+   "pavyon": "E · Yetişkin",
+   "ad": "Depo",
+   "kisi": "5",
+   "olcut": "≈2.4 m²/kişi (raf + çalışma)",
+   "net": 12,
+   "not": "Atölyelerin arasında, servis yoluna kapı"
+  },
+  {
+   "kod": "F1",
+   "pavyon": "F · Konaklama",
+   "ad": "Konaklama odaları",
+   "kisi": "20",
+   "olcut": "5 oda × 4 yatak, 4.5 m²/kişi",
+   "net": 90,
+   "not": "1 oda engelli kullanımına uygun; sessiz, arka köşe"
+  },
+  {
+   "kod": "F2",
+   "pavyon": "F · Konaklama",
+   "ad": "Ortak salon ve mini mutfak",
+   "kisi": "20",
+   "olcut": "≈1.0 m²/kişi",
+   "net": 20,
+   "not": ""
+  },
+  {
+   "kod": "F3",
+   "pavyon": "F · Konaklama",
+   "ad": "Duşlar",
+   "kisi": "4 duş (1 engelli)",
+   "olcut": "4 × 2.5 m²",
+   "net": 10,
+   "not": "WC çekirdeğinin temiz koridoruna bağlı"
+  },
+  {
+   "kod": "F4",
+   "pavyon": "F · Konaklama",
+   "ad": "Çamaşır ve temizlik",
+   "kisi": "-",
+   "olcut": "",
+   "net": 5,
+   "not": "Kirli hat"
+  },
+  {
+   "kod": "F5",
+   "pavyon": "F · Konaklama",
+   "ad": "WC çekirdeği",
+   "kisi": "2E + 2K + 2Er",
+   "olcut": "tip çekirdek",
+   "net": 34,
+   "not": "Bkz. WC çekirdeği"
+  }
+ ],
+ "acik_alanlar": [
+  {
+   "ad": "Çocuk parkı",
+   "kisi": "10",
+   "olcut": "8 m²/çocuk, yumuşak zemin, çitle korunur",
+   "m2": 80,
+   "not": "Çocuk atölyesi ve veli beklemenin önünde"
+  },
+  {
+   "ad": "Birimler arası koridorlar (açık / kapalı)",
+   "kisi": "-",
+   "olcut": "2.40 m net genişlik (iki tekerlekli sandalye yan yana)",
+   "m2": 115,
+   "not": "≈48 m saçaklı veya camlı geçit"
+  },
+  {
+   "ad": "Peyzaj, avlu, teraslar ve çekme mesafeleri",
+   "kisi": "-",
+   "olcut": "kalan alan",
+   "m2": null,
+   "not": "Kafe terası, sergi avlusu, ağaç gölgeli bekleme"
+  }
+ ]
+}
