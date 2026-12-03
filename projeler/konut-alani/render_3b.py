@@ -2,6 +2,7 @@
 
 Kullanim:
   blender -b --factory-startup --python render_3b.py -- <sahne.json> <cikti.png> <kamera> [ornek]
+  (.glb artik model_3b.py ile yaziliyor; Blender gltf disa aktarimi numpy istedigi icin kullanilmiyor)
 kamera: kus | akso_kesik | goz | glb (yalniz .glb disa aktarir, cikti yolu .glb)
 """
 import json

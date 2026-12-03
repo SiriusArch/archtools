@@ -180,11 +180,57 @@ def dm_yaz(gruplar, yol):
     m3.Write(yol, 7)
 
 
+def glb_yaz(gruplar, yol, renk):
+    """Bagimsiz GLB yazici: grup basina bir mesh ve malzeme (metre, Y yukari)."""
+    import struct
+    import numpy as np
+    ikili, gorunum, erisim, meshler, malz, dugum = b"", [], [], [], [], []
+    for ad, m in gruplar.items():
+        if not m.f:
+            continue
+        V = np.array(m.v, dtype=np.float32) / 1000.0
+        V = np.stack([V[:, 0], V[:, 2], -V[:, 1]], axis=1).astype(np.float32)
+        F = np.array(m.f, dtype=np.uint32).ravel()
+        for veri, hedef in ((V.tobytes(), 34962), (F.tobytes(), 34963)):
+            while len(ikili) % 4:
+                ikili += b"\0"
+            gorunum.append({"buffer": 0, "byteOffset": len(ikili), "byteLength": len(veri), "target": hedef})
+            ikili += veri
+        erisim.append({"bufferView": len(gorunum) - 2, "componentType": 5126, "count": len(V), "type": "VEC3",
+                       "min": V.min(0).tolist(), "max": V.max(0).tolist()})
+        erisim.append({"bufferView": len(gorunum) - 1, "componentType": 5125, "count": len(F), "type": "SCALAR"})
+        c = [x / 255 for x in renk.get(ad, (200, 200, 200))]
+        malz.append({"name": ad, "doubleSided": True, "pbrMetallicRoughness": {
+            "baseColorFactor": c + [0.55 if ad == "Cam" else 1.0], "metallicFactor": 0, "roughnessFactor": 0.85},
+            **({"alphaMode": "BLEND"} if ad == "Cam" else {})})
+        meshler.append({"name": ad, "primitives": [{"attributes": {"POSITION": len(erisim) - 2},
+                                                    "indices": len(erisim) - 1, "material": len(malz) - 1}]})
+        dugum.append({"mesh": len(meshler) - 1, "name": ad})
+    while len(ikili) % 4:
+        ikili += b"\0"
+    js = json.dumps({"asset": {"version": "2.0", "generator": "archtools model_3b"}, "scene": 0,
+                     "scenes": [{"nodes": list(range(len(dugum)))}], "nodes": dugum, "meshes": meshler,
+                     "materials": malz, "accessors": erisim, "bufferViews": gorunum,
+                     "buffers": [{"byteLength": len(ikili)}]}).encode()
+    while len(js) % 4:
+        js += b" "
+    with open(yol, "wb") as fh:
+        fh.write(struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(ikili)))
+        fh.write(struct.pack("<II", len(js), 0x4E4F534A) + js)
+        fh.write(struct.pack("<II", len(ikili), 0x004E4942) + ikili)
+
+
+RENK = {"Duvar": (235, 233, 228), "Doseme": (200, 200, 200), "Kolon": (120, 120, 120), "Merdiven": (170, 170, 170),
+        "Cam": (140, 180, 200), "Kapi": (160, 120, 80), "Tefris": (190, 160, 120), "Kesik": (20, 20, 20),
+        "Cevre_Bina": (210, 210, 210), "Yesil": (150, 180, 130), "Zemin": (230, 230, 225), "Yol": (170, 170, 170)}
+
+
 def main():
     tam = kur()
     kesikli = kur(KESIM_Z)
     cv = cevre()
     dm_yaz({**tam, **cv}, os.path.join(CIKTI, "model_3b.3dm"))
+    glb_yaz({**tam, **cv}, os.path.join(CIKTI, "model_3b.glb"), RENK)
     sahne = {"tam": {k: {"v": m.v, "f": m.f} for k, m in tam.items()},
              "kesik": {k: {"v": m.v, "f": m.f} for k, m in kesikli.items()},
              "cevre": {k: {"v": m.v, "f": m.f} for k, m in cv.items()},

@@ -23,3 +23,7 @@
   - Varsayımlar: dış duvar 25 cm, kolon 30×30, zemin kat 4.50 m, üst katlar 3.10 m, dış zemin -0.15. Üst katlar boş, pencereler otomatik (1.50 m, +0.90/+2.50). Kat sayısı SketchUp kütle yüksekliklerinden çıkarıldı.
   - Etkileşimli plan aynı artifact'ta güncellendi; zemin kat yerleşimini gösteriyor.
   - Eski hatlar `model.json` → `hatlar_v1` içinde.
+- v2 (devam): 3B model ve renderlar (aynı plandan).
+  - `model_3b.3dm` (Rhino, mm, katmanlı) ve `model_3b.glb`: `python3 model_3b.py v2`.
+  - `render_kus.png`, `render_akso_kesik.png` (zemin kat +1.50'de kesik aksonometri), `render_goz.png` (avludan göz hizası): `blender -b --factory-startup --python render_3b.py -- cikti/v2/model_3b_sahne.json <png> <kus|akso_kesik|goz> 96`.
+  - Ağaçlar maket ağacı (yeşil alana rastgele, sabit tohum). Üst katlarda tefriş yok.
