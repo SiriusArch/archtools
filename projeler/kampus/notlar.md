@@ -39,3 +39,14 @@ ortak koridorlu, hiyerarşik, temiz-kirli ayrımlı.
   kademe kullanıcının saha bilgisine göre (`arazi.py` KULLANICI_SIRA). Güney cephesi ana yüz.
 - G4 (GB) ana giriş, ağız 6.0 m; G3 (GD) 4.5 m; G2 (KD) 3.5 m; G1 (KB) 2.5 m.
 - Yerleşim sonucu: lobi G4'e; kuzey köşeler sakin taraf (konaklama için uygun).
+
+## Yerleşim v3 (P-02, zemin kat 1/100)
+- Kaynak: `yerlesim.py` → `model.json["yerlesim"]` → `uret_plan.py v3` → `cikti/v3/` (PDF, PNG, DXF, mekan_listesi.json).
+- Altı pavyon bir iç avlunun çevresinde: A giriş/lobi (G4 köşesi, diyagonal cephe), B sergi (güney ana yüz),
+  C kafe (G3, teras), D çocuk atölyesi + park (G2), E yetişkin atölyesi (kuzey), F konaklama (batı, sessiz).
+- Dört tip WC çekirdeği (C5, D4, E3, F5): kirli yüz dış duvarda, personel kapısı sokağa.
+- Brüt 782 m² (program 741), TAKS 0.65. Avlu 175 m², park 64 m², geçit 31 m².
+- A1 lobi 28.5 = lobi 23.0 + rüzgârlık 5.5.
+- Ödünler/varsayımlar: park 64 m² (hedef 80); F odaları 16.3 m², 2 ranza (4 yatak); kafe mutfağının servis kapısı depodan avluya;
+  yetişkin atölyesine kuzey şed ışığı; teknik oda F'de; taşıyıcı duvar, kolon yalnız galeride.
+- Sıradaki: kesit hatları etkileşimli plandan seçilecek.
