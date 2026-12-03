@@ -82,6 +82,8 @@ projeler/<proje-adi>/
 | `karsilastirici` | Aynı işi farklı araçlarla yaptırır, yan yana karşılaştırıp en iyisini önerir |
 
 ## Kullanıcı tercihleri (öğrendikçe buraya ekle)
+- İzin sormadan doğrudan yap; yalnız ücretli araçlarda maliyeti söyleyip onay al.
+- Oturum devri için `DEVIR.md` okunur (son durum, aktif proje, sıradaki adımlar).
 - Çıktılar sohbetten dosya olarak istenir; Rhino eklentisi istenmez.
 - Kullanıcı Windows ve Rhino kullanıyor; düzenlenebilir çıktı olarak DXF ve .3dm değerli.
 - Benzer işlerde araçların karşılaştırmalı sunulmasını istiyor.
